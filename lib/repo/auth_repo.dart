@@ -16,6 +16,7 @@ import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/services/global_socket_service.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
 import 'package:itp_voice/services/app_wake/full_screen_calls.dart';
+import 'package:itp_voice/services/device_session.dart';
 import 'package:itp_voice/services/push_service.dart';
 import 'package:itp_voice/services/saved_login.dart';
 import 'package:itp_voice/services/session_keeper.dart';
@@ -145,10 +146,15 @@ class AuthRepo {
     Future<String?> Function()? pushTokenProvider,
     SavedLogin? savedLogin,
     Future<Map<String, String>> Function()? callPushFieldsProvider,
+    DeviceSessionStore? deviceSession,
   })  : _pushToken = pushTokenProvider ??
             (() => locator<PushService>().onLoginSuccess()),
         _callPushFields = callPushFieldsProvider ?? defaultCallPushFields,
-        _savedLogin = savedLogin ?? SavedLogin();
+        _savedLogin = savedLogin ?? SavedLogin(),
+        _device = deviceSession ?? DeviceSessionStore();
+
+  /// The 90-day device token (CRM migration 302).
+  final DeviceSessionStore _device;
 
   /// App-wake token contract (CONTRACT.md "App half + token plumbing"):
   /// `mobile_platform` (ios|android) and, on iOS, the PushKit
@@ -337,6 +343,93 @@ class AuthRepo {
   /// and the user must sign in. [RefreshStatus.failed] is a network or server
   /// error; the stored token is kept and the caller retries later.
   Future<RefreshStatus> refreshSession() async {
+    // The device token first: it outlives the 24 h JWT.
+    final device = await _device.read();
+    if (device != null) {
+      final status = await _refreshWithDevice(device);
+      if (status != RefreshStatus.expired) return status;
+      // Dead device token (revoked, 90 days unused, or lost in a race with
+      // another refresh). The JWT may still be good: try it before giving up.
+      if (await _device.read() == device) await _device.clear();
+    }
+    final status = await _refreshWithJwt();
+    if (status == RefreshStatus.ok && await _device.read() == null) {
+      // Builds up to 2.1.12 had no device token: get one now, while the JWT
+      // is fresh, so this phone never sees "session expired" again.
+      await ensureDeviceSession();
+    }
+    return status;
+  }
+
+  /// Trade the device token for a new one plus a fresh JWT.
+  Future<RefreshStatus> _refreshWithDevice(String device) async {
+    String? fcm;
+    try {
+      fcm = locator.isRegistered<PushService>() ? locator<PushService>().cachedToken : null;
+    } catch (_) {}
+    final body = <String, dynamic>{
+      'device_token': device,
+      if (fcm != null && fcm.isNotEmpty) 'mobile_device_id': fcm,
+      ...await _safeCallPushFields(),
+    };
+    final res = await _send('POST', Endpoints.DEVICE_SESSION_REFRESH_URL, body: body);
+    // A logout or a new sign-in while the call was in flight wins.
+    if (await _device.read() != device) {
+      final current = SharedPreferencesMethod.getString(StorageKeys.REFRESH_TOKEN);
+      return (current == null || current.isEmpty)
+          ? RefreshStatus.noSession
+          : RefreshStatus.ok;
+    }
+    if (res == null) return RefreshStatus.failed;
+    if (res.status == 401) return RefreshStatus.expired;
+    final data = res.body;
+    if (res.status != 200 || data == null || data['errors'] == true) {
+      return RefreshStatus.failed;
+    }
+    final result = data['result'];
+    if (result is! Map) return RefreshStatus.failed;
+    final next = result['device_token'];
+    if (next is! String || next.isEmpty) return RefreshStatus.failed;
+    // Store the new device token before anything else: the old one stops
+    // working as soon as the server sees this one.
+    await _device.write(next);
+    return _storeRefreshed(Map<String, dynamic>.from(result));
+  }
+
+  /// Get a device token for the signed-in session (the stored JWT is the
+  /// proof). [replace]: a new sign-in, so drop and revoke any old one.
+  /// Never throws; false = no token this time, the next refresh retries.
+  Future<bool> ensureDeviceSession({bool replace = false}) async {
+    try {
+      final old = await _device.read();
+      if (old != null && !replace) return true;
+      if (old != null) {
+        // Never keep a token from an earlier sign-in (maybe another user)
+        // next to this session, even if minting the new one fails.
+        await _device.clear();
+        await _send('POST', Endpoints.DEVICE_SESSION_REVOKE_URL, body: {'device_token': old});
+      }
+      final bearer = SharedPreferencesMethod.getString(StorageKeys.REFRESH_TOKEN);
+      if (bearer == null || bearer.isEmpty) return false;
+      final res = await _send('POST', Endpoints.DEVICE_SESSION_URL,
+          bearer: bearer, body: {'platform': Platform.operatingSystem});
+      final result = res?.body?['result'];
+      final token = result is Map ? result['device_token'] : null;
+      if (res?.status != 200 || token is! String || token.isEmpty) return false;
+      await _device.write(token);
+      return true;
+    } catch (e) {
+      print('device session: $e');
+      return false;
+    }
+  }
+
+  /// True when this phone holds a device token (it can renew its session
+  /// even after the 24 h JWT has expired).
+  static Future<bool> hasDeviceSession() async =>
+      (await DeviceSessionStore().read()) != null;
+
+  Future<RefreshStatus> _refreshWithJwt() async {
     final sent = SharedPreferencesMethod.getString(StorageKeys.REFRESH_TOKEN);
     if (sent == null || sent.isEmpty) return RefreshStatus.noSession;
     String? fcm;
@@ -359,7 +452,12 @@ class AuthRepo {
     }
     final result = data['result'];
     if (result is! Map) return RefreshStatus.failed;
-    final user = AppUser.fromMap(Map<String, dynamic>.from(result));
+    return _storeRefreshed(Map<String, dynamic>.from(result));
+  }
+
+  /// Store the session body of a successful refresh.
+  Future<RefreshStatus> _storeRefreshed(Map<String, dynamic> result) async {
+    final user = AppUser.fromMap(result);
     final access = user.accessToken;
     final refresh = user.refreshToken;
     if (access == null || access.isEmpty || refresh == null || refresh.isEmpty) {
@@ -378,6 +476,8 @@ class AuthRepo {
   /// Drop the local session without calling the server (used when the
   /// server already said the token is dead). Keeps the email for prefill.
   static Future<void> clearLocalSession() async {
+    await DeviceSessionStore().clear();
+    await SharedPreferencesMethod.storage.remove(StorageKeys.CHAT_NUMBERS);
     await SharedPreferencesMethod.storage.remove(StorageKeys.ACCESS_TOKEN);
     await SharedPreferencesMethod.storage.remove(StorageKeys.REFRESH_TOKEN);
     await SharedPreferencesMethod.storage.remove(StorageKeys.APPUSER_DATA);
@@ -431,6 +531,9 @@ class AuthRepo {
       await SharedPreferencesMethod.storage
           .setString(StorageKeys.APPUSER_DATA, json.encode(user.toMap()));
       SharedPreferencesMethod.getUserData();
+      // A new sign-in gets its own 90-day device token. A failure here does
+      // not block the sign-in: the next refresh asks again.
+      await ensureDeviceSession(replace: true);
       return true;
     } catch (e) {
       print('finish sign-in failed: $e');
@@ -491,6 +594,16 @@ class AuthRepo {
     try {
       locator<SessionKeeper>().stop();
     } catch (_) {}
+    final device = await _device.read();
+    await _device.clear();
+    await SharedPreferencesMethod.storage.remove(StorageKeys.CHAT_NUMBERS);
+    if (device != null) {
+      // Revoke on the server so the token is dead even if a copy survives.
+      try {
+        await _send('POST', Endpoints.DEVICE_SESSION_REVOKE_URL,
+            body: {'device_token': device});
+      } catch (_) {}
+    }
     await SharedPreferencesMethod.storage.remove(StorageKeys.ACCESS_TOKEN);
     await SharedPreferencesMethod.storage.remove(StorageKeys.REFRESH_TOKEN);
     await SharedPreferencesMethod.storage.remove(StorageKeys.APPUSER_DATA);

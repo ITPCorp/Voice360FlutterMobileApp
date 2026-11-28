@@ -2,6 +2,8 @@ class StorageKeys {
   static String REFRESH_TOKEN = "refresh_token";
   static String ACCESS_TOKEN = "access_token";
   static String APPUSER_DATA = "user_data";
+  /// Last chat-enabled numbers, so a cold start opens without waiting for them.
+  static String CHAT_NUMBERS = "chat_numbers_cache";
   /// "Remember me" checkbox state. The login itself is in the secure store
   /// (services/saved_login.dart).
   static String REMEMBER = "remember";

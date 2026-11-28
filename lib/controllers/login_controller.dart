@@ -18,6 +18,7 @@ import 'package:itp_voice/repo/messages_repo.dart';
 import 'package:itp_voice/repo/voice_mails_repo.dart';
 import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
+import 'package:itp_voice/services/device_session.dart';
 import 'package:itp_voice/services/numbers_service.dart';
 import 'package:itp_voice/services/saved_login.dart';
 import 'package:itp_voice/services/session_keeper.dart';
@@ -349,7 +350,11 @@ class LoginController extends GetxController {
     final migrated = SharedPreferences.getInstance()
         .then((prefs) => SavedLogin().migrateLegacy(prefs))
         .catchError((_) {});
-    Future.delayed(const Duration(seconds: 3), () async {
+    // No fixed wait any more (it used to be 3 s on every cold start, so a
+    // tapped message notification sat on the splash). One frame so the
+    // navigator exists, then go.
+    Future.microtask(() async {
+      await WidgetsBinding.instance.endOfFrame;
       // A call push started the app: let SIP register before the auto-login
       // API calls and home screen loads compete for the isolate.
       await CallWakeService.instance.startupGate();
@@ -360,14 +365,31 @@ class LoginController extends GetxController {
       // A silent re-login during use needed a 2FA code: ask for the code only.
       if (_showPendingChallenge()) return;
       String? token = _prefs.getString(StorageKeys.REFRESH_TOKEN);
-      if (token == null || token.isEmpty) {
+      final hasDevice = await AuthRepo.hasDeviceSession();
+      if ((token == null || token.isEmpty) && !hasDevice) {
         _showLoginForm(_prefs);
         return;
       }
-      // Trade the stored token for a fresh one before going in. If it has
-      // expired (24 h), sign in again with the "Remember me" login, as 2.1.9
-      // did. A network error keeps the token and goes in as before.
       final keeper = locator<SessionKeeper>();
+      final numbers = locator<NumbersService>();
+      final haveNumbers = numbers.loadCached();
+
+      // Fast path: the stored JWT still has a while to run and we know the
+      // user's numbers. Open the app now (a tapped notification lands in its
+      // thread straight away) and renew the session behind it.
+      final left = jwtSecondsLeft(token);
+      if (haveNumbers && left != null && left > 300 &&
+          _prefs.getString(StorageKeys.APPUSER_DATA) != null) {
+        keeper.start(fresh: false);
+        _enterApp();
+        keeper.refreshNow();
+        numbers.getUpdatedNumbersList();
+        return;
+      }
+
+      // The JWT has expired (phone not opened for a day) or this is the
+      // first start of this build: renew first. With a device token that is
+      // one request, no matter how long the phone was away.
       var status = await keeper.refreshNow();
       if (status == RefreshStatus.expired) {
         final res = await _authRepo.signInWithSavedLogin();
@@ -380,8 +402,7 @@ class LoginController extends GetxController {
           return;
         }
       }
-      if (status == RefreshStatus.expired ||
-          status == RefreshStatus.noSession) {
+      if (status == RefreshStatus.expired || status == RefreshStatus.noSession) {
         await AuthRepo.clearLocalSession();
         _showLoginForm(_prefs,
             message: status == RefreshStatus.expired
@@ -389,21 +410,29 @@ class LoginController extends GetxController {
                 : null);
         return;
       }
-      try {
-        await locator<NumbersService>().getUpdatedNumbersList();
-      } catch (e) {
-        showLogin.value = true;
-        return;
+      if (haveNumbers) {
+        numbers.getUpdatedNumbersList();
+      } else {
+        try {
+          await numbers.getUpdatedNumbersList();
+        } catch (e) {
+          showLogin.value = true;
+          return;
+        }
       }
       keeper.start(fresh: status == RefreshStatus.ok);
-      if (Get.currentRoute == Routes.LOGIN_SCREEN_ROUTE) {
-        Get.offAllNamed(Routes.BASE_SCREEN_ROUTE);
-      }
-      initializedd = true;
-      // Auto-login path: warm caches so the app feels instant when the user
-      // navigates to any tab.
-      _warmCachesInBackground();
+      _enterApp();
     });
+  }
+
+  /// Auto-login done: leave the splash for the home screen.
+  void _enterApp() {
+    if (Get.currentRoute == Routes.LOGIN_SCREEN_ROUTE) {
+      Get.offAllNamed(Routes.BASE_SCREEN_ROUTE);
+    }
+    initializedd = true;
+    // Warm caches so the app feels instant when the user opens any tab.
+    _warmCachesInBackground();
   }
 
   /// Shows the code step for a challenge raised by a silent re-login.

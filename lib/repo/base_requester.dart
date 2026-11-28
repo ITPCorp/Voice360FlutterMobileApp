@@ -32,10 +32,27 @@ class BaseRequester {
   /// 2.1.9 did, and stay where the user is. A 2FA contact gets the code step
   /// only. Without a saved login (or if it no longer works) the user is
   /// logged out and the login screen prefills the email.
-  Future<void> handleUnauthorized() async {
+  Future<void> handleUnauthorized({bool tryRefresh = true}) async {
     if (_unauthorizedHandled) return;
     _unauthorizedHandled = true;
     try {
+      if (tryRefresh) {
+        // Usually the 24 h JWT ran out while the phone slept and the resume
+        // refresh has not landed yet. The device token renews it: stay in.
+        // (SessionKeeper passes tryRefresh: false, it already tried.)
+        try {
+          final keeper = locator<SessionKeeper>();
+          final status = await keeper.refreshNow();
+          if (status == RefreshStatus.ok) {
+            keeper.start();
+            return;
+          }
+          if (status == RefreshStatus.failed) {
+            // Network trouble: keep the session, the next call or resume retries.
+            return;
+          }
+        } catch (_) {}
+      }
       dynamic relogin;
       try {
         relogin = await _authRepo.signInWithSavedLogin();

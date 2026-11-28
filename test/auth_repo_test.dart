@@ -16,6 +16,7 @@ import 'package:itp_voice/storage_keys.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:itp_voice/services/saved_login.dart';
+import 'package:itp_voice/services/device_session.dart';
 
 const _apiId = 'api-123';
 
@@ -36,6 +37,15 @@ http.Response _json(Object body, [int status = 200]) =>
 /// devices, user id). Records every request in [log].
 http.Response? _postLoginChain(http.Request req) {
   final url = req.url.toString();
+  if (url == Endpoints.DEVICE_SESSION_URL) {
+    return _json({
+      'errors': false,
+      'result': {'device_token': 'dev-minted'}
+    });
+  }
+  if (url == Endpoints.DEVICE_SESSION_REVOKE_URL) {
+    return _json({'errors': false, 'result': null});
+  }
   if (url == Endpoints.SERVICES_URL) {
     return _json({
       'errors': false,
@@ -462,6 +472,143 @@ void main() {
       expect(prefs.getString(StorageKeys.REFRESH_TOKEN), 'tok-sso');
       expect(prefs.getString(StorageKeys.ACCESS_TOKEN), 'tok-sso');
       expect(prefs.getString(StorageKeys.EMAIL), isNull);
+    });
+  });
+
+  group('device session (90-day token, CRM migration 302)', () {
+    Future<String?> device() => DeviceSessionStore().read();
+    List<String> paths() => log.map((r) => r.url.path).toList();
+
+    test('password sign-in mints a device token with the new JWT', () async {
+      final res = await withHttp(
+          () => repo().loginUser('user@example.com', 's3cret'),
+          (req) => _json({'errors': false, 'result': _session('tok-A')}));
+      expect(res, isTrue);
+      expect(await device(), 'dev-minted');
+      final mint = log.firstWhere((r) => r.url.toString() == Endpoints.DEVICE_SESSION_URL);
+      expect(mint.method, 'POST');
+      expect(mint.headers['Authorization'], 'Bearer tok-A');
+    });
+
+    test('SSO sign-in mints one too', () async {
+      final res = await withHttp(() => repo().loginWithSsoToken('sso-jwt'),
+          (req) => _json({'errors': false, 'result': _session('tok-sso')}));
+      expect(res, isTrue);
+      expect(await device(), 'dev-minted');
+    });
+
+    test('a new sign-in drops the old token even when minting fails', () async {
+      await DeviceSessionStore().write('dev-old-user');
+      final client = MockClient((req) async {
+        log.add(req);
+        if (req.url.toString() == Endpoints.DEVICE_SESSION_URL) return http.Response('x', 502);
+        return _postLoginChain(req) ??
+            _json({'errors': false, 'result': _session('tok-sso')});
+      });
+      final res = await http.runWithClient(
+          () => repo().loginWithSsoToken('sso-jwt'), () => client);
+      expect(res, isTrue);
+      expect(await device(), isNull);
+      final revoke = log.firstWhere((r) => r.url.toString() == Endpoints.DEVICE_SESSION_REVOKE_URL);
+      expect(jsonDecode(revoke.body)['device_token'], 'dev-old-user');
+    });
+
+    test('refresh uses the device token, stores the next one and the JWT', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-expired');
+      await DeviceSessionStore().write('dev-1');
+      final ios = AuthRepo(
+          pushTokenProvider: () async => 'fcm-1',
+          callPushFieldsProvider: () async => {'mobile_platform': 'ios', 'mobile_voip_token': 'v1'});
+      final res = await withHttp(() => ios.refreshSession(), (req) {
+        expect(req.url.toString(), Endpoints.DEVICE_SESSION_REFRESH_URL);
+        expect(req.method, 'POST');
+        expect(req.headers['Authorization'], isNull);
+        final body = jsonDecode(req.body);
+        expect(body['device_token'], 'dev-1');
+        expect(body['mobile_platform'], 'ios');
+        expect(body['mobile_voip_token'], 'v1');
+        return _json({
+          'errors': false,
+          'result': {..._session('tok-new'), 'device_token': 'dev-2'}
+        });
+      });
+      expect(res, RefreshStatus.ok);
+      expect(await device(), 'dev-2');
+      expect(prefs.getString(StorageKeys.REFRESH_TOKEN), 'tok-new');
+      expect(prefs.getString(StorageKeys.ACCESS_TOKEN), 'tok-new');
+    });
+
+    test('dead device token falls back to the JWT and mints a new one', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-old');
+      await DeviceSessionStore().write('dev-dead');
+      final res = await withHttp(() => repo().refreshSession(), (req) {
+        if (req.url.toString() == Endpoints.DEVICE_SESSION_REFRESH_URL) {
+          return _json({'errors': true}, 401);
+        }
+        expect(req.url.path, Uri.parse(Endpoints.REFRESH_TOKEN_URL).path);
+        return _json({'errors': false, 'result': _session('tok-new')});
+      });
+      expect(res, RefreshStatus.ok);
+      expect(await device(), 'dev-minted');
+      expect(prefs.getString(StorageKeys.REFRESH_TOKEN), 'tok-new');
+    });
+
+    test('device and JWT both dead: expired, device token cleared', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-old');
+      await DeviceSessionStore().write('dev-dead');
+      final res = await withHttp(() => repo().refreshSession(),
+          (req) => _json({'errors': true}, 401));
+      expect(res, RefreshStatus.expired);
+      expect(await device(), isNull);
+    });
+
+    test('network error keeps the device token', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-old');
+      await DeviceSessionStore().write('dev-1');
+      final res = await withHttp(
+          () => repo().refreshSession(), (req) => http.Response('oops', 502));
+      expect(res, RefreshStatus.failed);
+      expect(await device(), 'dev-1');
+      expect(paths(), [Uri.parse(Endpoints.DEVICE_SESSION_REFRESH_URL).path]);
+    });
+
+    test('a build without a device token gets one on its first refresh', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-old');
+      final res = await withHttp(() => repo().refreshSession(),
+          (req) => _json({'errors': false, 'result': _session('tok-new')}));
+      expect(res, RefreshStatus.ok);
+      expect(await device(), 'dev-minted');
+      final mint = log.firstWhere((r) => r.url.toString() == Endpoints.DEVICE_SESSION_URL);
+      expect(mint.headers['Authorization'], 'Bearer tok-new');
+    });
+
+    test('logout revokes and forgets the device token and cached numbers', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok');
+      await prefs.setStringList(StorageKeys.CHAT_NUMBERS, ['+13055550100']);
+      await DeviceSessionStore().write('dev-1');
+      await withHttp(() async => repo().logoutUser(),
+          (req) => _json({'errors': false, 'result': 'ok'}));
+      expect(await device(), isNull);
+      expect(prefs.getStringList(StorageKeys.CHAT_NUMBERS), isNull);
+      final revoke = log.firstWhere((r) => r.url.toString() == Endpoints.DEVICE_SESSION_REVOKE_URL);
+      expect(jsonDecode(revoke.body)['device_token'], 'dev-1');
+    });
+
+    test('clearLocalSession drops the device token', () async {
+      await DeviceSessionStore().write('dev-1');
+      await AuthRepo.clearLocalSession();
+      expect(await device(), isNull);
+    });
+
+    test('jwtSecondsLeft reads exp, null for junk', () {
+      String jwt(Map<String, dynamic> p) =>
+          'h.${base64Url.encode(utf8.encode(jsonEncode(p))).replaceAll('=', '')}.s';
+      final now = DateTime.fromMillisecondsSinceEpoch(1000000 * 1000);
+      expect(jwtSecondsLeft(jwt({'exp': 1000600}), now: now), 600);
+      expect(jwtSecondsLeft(jwt({'exp': 999000}), now: now), -1000);
+      expect(jwtSecondsLeft('nope'), isNull);
+      expect(jwtSecondsLeft(null), isNull);
+      expect(jwtSecondsLeft(jwt({'id': 1})), isNull);
     });
   });
 

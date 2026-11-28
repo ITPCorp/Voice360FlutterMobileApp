@@ -5,10 +5,10 @@ import 'package:get/get.dart';
 import 'package:itp_voice/repo/auth_repo.dart';
 import 'package:itp_voice/repo/base_requester.dart';
 
-/// Keeps a signed-in user signed in by trading the session token for a new
-/// one at `/auth/refresh` (tokens last 24 h; any unexpired token can be
-/// refreshed). This replaced the saved password that the app used to replay
-/// on a 401.
+/// Keeps a signed-in user signed in. AuthRepo.refreshSession trades the
+/// 90-day device token (CRM migration 302) for a new one plus a fresh 24 h
+/// JWT, falling back to `/auth/refresh` with the JWT for builds that had no
+/// device token yet.
 ///
 /// Refreshes:
 ///   * at app start (LoginController, before the user lands in the app),
@@ -28,7 +28,7 @@ class SessionKeeper with WidgetsBindingObserver {
     Future<void> Function()? onExpired,
   })  : _refresh = refresh ?? (() => AuthRepo().refreshSession()),
         _onExpired = onExpired ??
-            (() => Get.find<BaseRequester>().handleUnauthorized());
+            (() => Get.find<BaseRequester>().handleUnauthorized(tryRefresh: false));
 
   final Future<RefreshStatus> Function() _refresh;
   final Future<void> Function() _onExpired;
