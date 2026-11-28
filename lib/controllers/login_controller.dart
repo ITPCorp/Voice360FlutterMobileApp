@@ -365,8 +365,13 @@ class LoginController extends GetxController {
       // A silent re-login during use needed a 2FA code: ask for the code only.
       if (_showPendingChallenge()) return;
       String? token = _prefs.getString(StorageKeys.REFRESH_TOKEN);
-      final hasDevice = await AuthRepo.hasDeviceSession();
-      if ((token == null || token.isEmpty) && !hasDevice) {
+      if (token == null || token.isEmpty) {
+        // No local session. A device token can still be here: the iOS
+        // Keychain outlives an uninstall. It cannot rebuild the account,
+        // extension and device setup a sign-in stores, so drop it.
+        if (await AuthRepo.hasDeviceSession()) {
+          await AuthRepo.clearLocalSession();
+        }
         _showLoginForm(_prefs);
         return;
       }
