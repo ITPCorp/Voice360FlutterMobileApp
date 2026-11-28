@@ -553,6 +553,23 @@ void main() {
       expect(prefs.getString(StorageKeys.REFRESH_TOKEN), 'tok-new');
     });
 
+    test('server without device sessions (404) falls back to the JWT', () async {
+      await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-old');
+      await DeviceSessionStore().write('dev-1');
+      final client = MockClient((req) async {
+        log.add(req);
+        final url = req.url.toString();
+        if (url == Endpoints.DEVICE_SESSION_REFRESH_URL || url == Endpoints.DEVICE_SESSION_URL) {
+          return http.Response('not found', 404);
+        }
+        return _json({'errors': false, 'result': _session('tok-new')});
+      });
+      final res = await http.runWithClient(() => repo().refreshSession(), () => client);
+      expect(res, RefreshStatus.ok);
+      expect(prefs.getString(StorageKeys.REFRESH_TOKEN), 'tok-new');
+      expect(await device(), isNull);
+    });
+
     test('device and JWT both dead: expired, device token cleared', () async {
       await prefs.setString(StorageKeys.REFRESH_TOKEN, 'tok-old');
       await DeviceSessionStore().write('dev-dead');

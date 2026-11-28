@@ -381,7 +381,11 @@ class AuthRepo {
           : RefreshStatus.ok;
     }
     if (res == null) return RefreshStatus.failed;
-    if (res.status == 401) return RefreshStatus.expired;
+    // 404/405: the server has no device sessions (rolled back). Treat it
+    // like a dead token so refreshSession falls back to the JWT.
+    if (res.status == 401 || res.status == 404 || res.status == 405) {
+      return RefreshStatus.expired;
+    }
     final data = res.body;
     if (res.status != 200 || data == null || data['errors'] == true) {
       return RefreshStatus.failed;
