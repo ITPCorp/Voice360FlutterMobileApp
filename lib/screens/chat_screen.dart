@@ -9,6 +9,9 @@ import 'package:itp_voice/models/get_thread_messages_response_model/get_thread_m
 import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/screens/transcript_modal.dart';
 import 'package:itp_voice/services/call_media.dart';
+import 'package:itp_voice/services/chat_photo.dart';
+import 'package:itp_voice/repo/shares_preference_repo.dart';
+import 'package:itp_voice/storage_keys.dart';
 import 'package:itp_voice/services/contact_resolver.dart';
 import 'package:itp_voice/services/notification_inbox.dart';
 
@@ -48,6 +51,11 @@ class _ChatScreenState extends State<ChatScreen> {
       con = ChatController(ModalRoute.of(context)?.settings.arguments);
       ChatController.visible = con;
       con.onStart();
+      _scroll.addListener(() {
+        if (_scroll.hasClients && _scroll.position.extentAfter < 360) {
+          con.loadOlderMessages();
+        }
+      });
       _threadObserver = ever(con.threadId, (_) => _updateNotificationThread());
     }
     _updateNotificationThread();
@@ -221,6 +229,10 @@ class _ChatScreenState extends State<ChatScreen> {
                         onPressed: con.fetchChat,
                         child: const Text('Try again')));
               }
+              if (messages.isEmpty && con.hasOlderMessages) {
+                return Center(child: TextButton(onPressed: () => con.loadOlderMessages(retry: true),
+                    child: const Text('Load older messages')));
+              }
               if (messages.isEmpty) {
                 // Only show the "new conversation" empty state when we're
                 // not in the middle of a fetch AND there's truly nothing.
@@ -235,6 +247,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       : 'Start the conversation below.',
                 );
               }
+              final loadingOlder = con.loadingOlder.value;
               final members = con.members;
               final isGroup = isGroupThread(members);
               final ownNumber = con.messages?.result?.participants
@@ -248,12 +261,18 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: V360LiveList(
                     ids: [
                       for (final m in messages)
-                        (m.itemType ?? 'sms', m.pk ?? m.messageProviderId ?? m)
+                        (m.itemType ?? 'sms', m.pk ?? m.messageProviderId ?? m),
+                      if (con.hasOlderMessages) 'older-page'
                     ],
                     controller: _scroll,
                     reverse: true,
                     padding: EdgeInsets.zero,
                     itemBuilder: (_, i) {
+                      if (i == messages.length) {
+                        return TextButton(onPressed: loadingOlder ? null :
+                            () => con.loadOlderMessages(retry: true),
+                            child: Text(loadingOlder ? 'Loading…' : 'Load older messages'));
+                      }
                       final m = messages[i];
                       final next =
                           i + 1 < messages.length ? messages[i + 1] : null;
@@ -340,6 +359,36 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
+class _ChatPhotoView extends StatelessWidget {
+  const _ChatPhotoView({required this.media});
+  final String media;
+
+  @override
+  Widget build(BuildContext context) {
+    final photo = ChatPhoto.resolve(media,
+        SharedPreferencesMethod.getString(StorageKeys.API_ID),
+        SharedPreferencesMethod.getString(StorageKeys.REFRESH_TOKEN));
+    return AspectRatio(aspectRatio: 4 / 3, child: photo == null
+        ? const Center(child: Text('Photo unavailable'))
+        : InkWell(
+            onTap: () => showDialog<void>(context: context, builder: (context) =>
+              Dialog.fullscreen(child: Scaffold(
+                appBar: AppBar(title: const Text('Photo'), leading: CloseButton(
+                    onPressed: () => Navigator.pop(context))),
+                body: Center(child: InteractiveViewer(maxScale: 5,
+                  child: Image.network(photo.original.toString(), headers: photo.headers,
+                    fit: BoxFit.contain, errorBuilder: (_, __, ___) =>
+                      const Text('Original photo unavailable')))),
+              ))),
+            child: Image.network(photo.preview.toString(), headers: photo.headers,
+              semanticLabel: 'View full-size photo', cacheWidth: 512, fit: BoxFit.contain,
+              frameBuilder: (_, child, frame, loaded) => loaded || frame != null
+                  ? child : V360Skeleton.box(radius: 0),
+              errorBuilder: (_, __, ___) => const Center(child: Text('Preview unavailable · Open original'))),
+          ));
+  }
+}
+
 class _MessageBubble extends StatelessWidget {
   final Messages message;
   final bool isMe;
@@ -423,22 +472,7 @@ class _MessageBubble extends StatelessWidget {
                             bottom: body.isEmpty ? 0 : V360Spacing.s2),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(V360Radius.lg),
-                          child: AspectRatio(
-                              aspectRatio: 4 / 3,
-                              child: Image.network(
-                                message.messageMmsMedia.toString(),
-                                fit: BoxFit.contain,
-                                frameBuilder: (_, child, frame, loaded) =>
-                                    loaded || frame != null
-                                        ? child
-                                        : V360Skeleton.box(radius: 0),
-                                errorBuilder: (_, __, ___) => Container(
-                                  padding: const EdgeInsets.all(V360Spacing.s4),
-                                  color: cs.surfaceContainerHigh,
-                                  child: Text('Image unavailable',
-                                      style: TextStyle(color: cs.onSurface)),
-                                ),
-                              )),
+                          child: _ChatPhotoView(media: message.messageMmsMedia.toString()),
                         ),
                       ),
                     if (body.isNotEmpty)
@@ -451,11 +485,12 @@ class _MessageBubble extends StatelessWidget {
               ),
             ),
           ),
-          if (!showTimestamp || (isMe && message.isDelivered == true))
+          if (!showTimestamp || message.itemType == 'whatsapp' || (isMe && message.isDelivered == true))
             Padding(
               padding: const EdgeInsets.only(top: 2, right: 4),
               child: Text(
                 [
+                  if (message.itemType == 'whatsapp') 'WhatsApp',
                   if (!showTimestamp) _formatTimestamp(message.messageTimestamp),
                   if (isMe && message.isDelivered == true) 'Delivered',
                 ].where((part) => part.isNotEmpty).join(' · '),

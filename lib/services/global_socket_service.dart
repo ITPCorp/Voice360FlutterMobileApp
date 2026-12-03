@@ -1,3 +1,4 @@
+import 'package:itp_voice/helpers/group_chat.dart' show sameNumber;
 import 'dart:async';
 import 'dart:convert';
 
@@ -26,6 +27,10 @@ class GlobalSocketEvent {
     this.innerType,
     required this.data,
   });
+
+  bool newMessageOnLine(String? number) =>
+      outerType == 'assigned_number_update' && data['action'] == 'new_message' &&
+      sameNumber(data['phone_number']?.toString(), number);
 
   bool get isSmsReceived => innerType == 'sms.received';
   bool get isSmsSent => innerType == 'sms.sent';
@@ -389,7 +394,7 @@ class SmsEventReader {
       'message_thread_pk': threadId,
       'message': body ?? '',
       'message_provider_id': providerId,
-      'media_id': null,
+      'media_id': _field('media_id') ?? _field('message_mms_media'),
       'message_timestamp_utc': timestampUtc,
       'message_timestamp': _parsedPayload?['message_timestamp'],
       'from_number': fromNumber,

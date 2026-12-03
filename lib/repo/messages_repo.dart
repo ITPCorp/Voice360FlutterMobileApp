@@ -45,7 +45,7 @@ class MessagesRepo {
     }
   }
 
-  getThreadMessages(String threadId, String myNumber) async {
+  getThreadMessages(String threadId, String myNumber, {int? before}) async {
     if (DemoModeService.instance.enabled) {
       return DemoModeService.instance.fakeThreadMessages(threadId);
     }
@@ -53,7 +53,8 @@ class MessagesRepo {
     try {
       String number = myNumber;
       final apiResponse = await BaseRequesterMethods.baseRequester.baseGetAPI(
-        Endpoints.GET_THREAD_MESSAGES(apiId, number, threadId),
+        Endpoints.GET_THREAD_MESSAGES(apiId, number, threadId) +
+            (before == null ? '' : '?before=$before'),
       );
       if (!apiResponse['errors']) {
         GetThreadMessagesResponseModel response = GetThreadMessagesResponseModel.fromJson(apiResponse);

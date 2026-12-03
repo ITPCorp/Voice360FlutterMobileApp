@@ -99,6 +99,8 @@ class ChatController extends GetxController {
 
   /// Subscription to the global notification socket (lifetime = chat screen).
   StreamSubscription<GlobalSocketEvent>? _socketSub;
+  Timer? _lineRefresh;
+  int _fetchGeneration = 0;
 
   /// Socket events already applied to this thread, see [SmsEventDeduper].
   final SmsEventDeduper _seenEvents = SmsEventDeduper();
@@ -106,6 +108,7 @@ class ChatController extends GetxController {
   @override
   void onClose() {
     _socketSub?.cancel();
+    _lineRefresh?.cancel();
     messageController.dispose();
     super.onClose();
   }
@@ -358,6 +361,11 @@ class ChatController extends GetxController {
   }
 
   void _handleSocketEvent(GlobalSocketEvent event) {
+    if (event.newMessageOnLine(myNumber)) {
+      _lineRefresh?.cancel();
+      _lineRefresh = Timer(const Duration(milliseconds: 400), fetchChat);
+      return;
+    }
     if (!event.isAnySms) return;
     final reader = SmsEventReader(event);
 
@@ -455,12 +463,42 @@ class ChatController extends GetxController {
     AppCache.instance.messages.write(tid, _messages.value!);
   }
 
+  final loadingOlder = false.obs;
+  final _before = RxnInt();
+  bool get hasOlderMessages => _before.value != null;
+  bool _olderFailed = false;
+  bool _paged = false;
+
+  Future<void> loadOlderMessages({bool retry = false}) async {
+    final tid = threadId.value;
+    final cursor = _before.value;
+    if (tid == null || cursor == null || loadingOlder.value || (_olderFailed && !retry)) return;
+    loadingOlder.value = true;
+    try {
+      final page = await repo.getThreadMessages(tid, myNumber, before: cursor);
+      if (isClosed || tid != threadId.value || cursor != _before.value) return;
+      _olderFailed = page is! GetThreadMessagesResponseModel;
+      if (page is GetThreadMessagesResponseModel) {
+        final current = _messages.value?.result?.messages;
+        if (current == null) return;
+        final ids = current.map((m) => m.pk).toSet();
+        current.addAll((page.result?.messages ?? <Messages>[]).where((m) => ids.add(m.pk)));
+        _before.value = page.result?.nextBefore;
+        _paged = true;
+        _messages.refresh();
+      }
+    } finally {
+      loadingOlder.value = false;
+    }
+  }
+
   RxBool loadTitle = false.obs;
 
   Future<void> fetchChat() async {
     final tid = threadId.value;
     if (tid == null) return;
 
+    final generation = ++_fetchGeneration;
     _hydrateMessagesFromDisk();
     isLoading.value = (_messages.value?.result?.messages?.isEmpty ?? true);
     refreshing.value = !isLoading.value;
@@ -469,9 +507,9 @@ class ChatController extends GetxController {
       final numbers = locator<NumbersService>();
       if (numbers.chatNumbers.isEmpty) await numbers.getUpdatedNumbersList();
       for (final line in numbers.chatNumbers) {
-        if (isClosed || tid != threadId.value) return;
+        if (isClosed || generation != _fetchGeneration || tid != threadId.value) return;
         final result = await repo.getThreadMessages(tid, line);
-        if (isClosed || tid != threadId.value) return;
+        if (isClosed || generation != _fetchGeneration || tid != threadId.value) return;
         if (result is GetThreadMessagesResponseModel &&
             (result.result?.participants?.any((p) => p.number == line) ??
                 false)) {
@@ -484,10 +522,26 @@ class ChatController extends GetxController {
     } else {
       res = await repo.getThreadMessages(tid, myNumber);
     }
-    if (isClosed || tid != threadId.value) return;
+    if (isClosed || generation != _fetchGeneration || tid != threadId.value) return;
     refreshing.value = false;
     loadFailed.value = res is! GetThreadMessagesResponseModel;
     if (res is GetThreadMessagesResponseModel) {
+      final fresh = res.result?.messages;
+      final previous = messages?.result?.messages ?? <Messages>[];
+      final ids = fresh?.map((m) => m.pk).toSet() ?? {};
+      if (_paged && fresh != null && previous.any((m) => ids.contains(m.pk))) {
+        // Keep the history below the oldest overlapping row on a latest-page refresh.
+        final overlap = previous.indexWhere((m) => m.pk == fresh.last.pk);
+        if (overlap >= 0) {
+          fresh.addAll(previous.skip(overlap + 1).where((m) => ids.add(m.pk)));
+        } else {
+          _paged = false;
+        }
+      } else {
+        _paged = false;
+      }
+      if (!_paged) _before.value = res.result?.nextBefore;
+      _olderFailed = false;
       _mergeFreshResponse(res);
       if (AppCache.instance.isReady) {
         AppCache.instance.messages.write(tid, _messages.value!);

@@ -209,7 +209,7 @@ class MessagesController extends GetxController {
     final socket = locator<GlobalSocketService>();
     socket.connect();
     _socketSub = socket.events.listen((event) {
-      if (!event.isAnySms) return;
+      if (!event.isAnySms && !event.newMessageOnLine(selectedNumber)) return;
       _socketDebounce?.cancel();
       _socketDebounce = Timer(const Duration(milliseconds: 600), () {
         loadThreads();

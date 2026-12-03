@@ -38,12 +38,14 @@ class GetThreadMessagesResponseModel {
 }
 
 class Result {
+  int? nextBefore;
   List<Messages>? messages;
   List<Participants>? participants;
 
-  Result({this.messages, this.participants});
+  Result({this.messages, this.participants, this.nextBefore});
 
   Result.fromJson(Map<String, dynamic> json) {
+    nextBefore = int.tryParse('${json['next_before']}');
     if (json['messages'] != null) {
       messages = <Messages>[];
       json['messages'].forEach((v) {
