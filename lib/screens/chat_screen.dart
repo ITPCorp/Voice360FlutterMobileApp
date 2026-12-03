@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'package:image_picker/image_picker.dart';
+import 'package:itp_voice/helpers/whatsapp_composer.dart';
 import 'package:flutter/material.dart';
 import 'package:itp_voice/design/widgets/v360_live_list.dart';
 import 'package:get/get.dart';
@@ -14,6 +17,10 @@ import 'package:itp_voice/repo/shares_preference_repo.dart';
 import 'package:itp_voice/storage_keys.dart';
 import 'package:itp_voice/services/contact_resolver.dart';
 import 'package:itp_voice/services/notification_inbox.dart';
+
+import 'package:itp_voice/widgets/whatsapp_icon.dart';
+
+part 'whatsapp_composer.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -488,17 +495,20 @@ class _MessageBubble extends StatelessWidget {
           if (!showTimestamp || message.itemType == 'whatsapp' || (isMe && message.isDelivered == true))
             Padding(
               padding: const EdgeInsets.only(top: 2, right: 4),
-              child: Text(
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (message.itemType == 'whatsapp') const Padding(padding: EdgeInsets.only(right: 3), child: WhatsAppIcon(size: 13)),
+                Text(
                 [
                   if (message.itemType == 'whatsapp') 'WhatsApp',
                   if (!showTimestamp) _formatTimestamp(message.messageTimestamp),
-                  if (isMe && message.isDelivered == true) 'Delivered',
+                  if (isMe && message.itemType == 'whatsapp') (message.messageStatus ?? 'sent')
+                  else if (isMe && message.isDelivered == true) 'Delivered',
                 ].where((part) => part.isNotEmpty).join(' · '),
                 style: tt.labelSmall?.copyWith(
                   color: cs.onSurfaceVariant,
                   fontSize: 10,
                 ),
-              ),
+              )]),
             ),
         ],
       ),
@@ -545,12 +555,36 @@ class _Composer extends StatelessWidget {
           children: [
             _FromNumberRow(controller: controller),
             const SizedBox(height: V360Spacing.s2),
-            Row(
+            Obx(() {
+              final line = controller.myNumber;
+              final peers = controller.recipientNumbers;
+              if (line.isEmpty || peers.length != 1 || controller.isGroup) {
+                return _ComposerInput(controller: controller, hint: 'Text message',
+                  onPhoto: () => controller.sendMessage(isImage: true), onSend: controller.sendMessage);
+              }
+              return _LineComposer(key: ValueKey((line, peers.single)), con:controller, line:line, peer:peers.single);
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerInput extends StatelessWidget {
+  const _ComposerInput({required this.controller, required this.hint, required this.onPhoto, required this.onSend});
+  final ChatController controller;
+  final String hint;
+  final VoidCallback onPhoto, onSend;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 IconButton(
                   icon: Icon(Icons.image_outlined, color: cs.onSurfaceVariant),
-                  onPressed: () => controller.sendMessage(isImage: true),
+                  onPressed: onPhoto,
                   tooltip: 'Attach image',
                 ),
                 Expanded(
@@ -562,7 +596,7 @@ class _Composer extends StatelessWidget {
                       maxLines: 6,
                       textCapitalization: TextCapitalization.sentences,
                       decoration: InputDecoration(
-                        hintText: 'Message',
+                        hintText: hint,
                         filled: true,
                         fillColor: cs.surfaceContainer,
                         contentPadding: const EdgeInsets.symmetric(
@@ -591,15 +625,11 @@ class _Composer extends StatelessWidget {
                   builder: (_, value, __) => _SendButton(
                     onTap: value.text.trim().isEmpty
                         ? null
-                        : controller.sendMessage,
+                        : onSend,
                   ),
                 ),
               ],
-            ),
-          ],
-        ),
-      ),
-    );
+            );
   }
 }
 

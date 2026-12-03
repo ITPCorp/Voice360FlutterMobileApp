@@ -1,3 +1,4 @@
+import 'contact_activity_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -178,6 +179,9 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (c.pk != null)
+                    ListTile(leading: const Icon(Icons.history), title: const Text('Activity'), trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContactActivityScreen(contactId: c.pk!, name: displayName)))),
                   if (c.phone != null && c.phone!.isNotEmpty)
                     _infoCard(
                       icon: Icons.phone_outlined,

@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:itp_voice/helpers/whatsapp_composer.dart';
+import 'package:itp_voice/helpers/config.dart';
 
 import 'package:dio/dio.dart';
 import 'package:itp_voice/helpers/group_chat.dart';
@@ -111,6 +113,40 @@ class MessagesRepo {
   /// Body of the last failed send (voice-api's {message, error}), for the
   /// caller to turn into a reason with sendErrorMessage(). Null on success.
   Object? lastSendErrorBody;
+
+  Future<Map> contactActivity(int contactId, int offset) async {
+    final id = SharedPreferencesMethod.getString(StorageKeys.API_ID);
+    final url = '${Config.BASE_URL_ITP_VOICE}$id/my-extension/contact-activity/$contactId?offset=$offset&limit=20';
+    final page = await BaseRequesterMethods.baseRequester.baseGetAPI(url, errorToast: false);
+    if (page is! Map || page['result'] is! List) throw StateError('Activity unavailable');
+    return page;
+  }
+
+  Future<WhatsAppOptions> whatsAppOptions(String line, String peer) async {
+    final id = SharedPreferencesMethod.getString(StorageKeys.API_ID);
+    if (DemoModeService.instance.enabled) return WhatsAppOptions({});
+    final url = Uri.parse('${Config.BASE_URL_ITP_VOICE}$id/my-extension/chat/$line/send-options')
+        .replace(queryParameters: {'to': toE164(peer)});
+    final res = await BaseRequesterMethods.baseRequester.baseGetAPI(url.toString(), errorToast: false);
+    final wa = res is Map && res['result'] is Map && res['result']['channels'] is Map ? res['result']['channels']['whatsapp'] : null;
+    if (wa is! Map) throw StateError('Could not load WhatsApp sending options.');
+    return WhatsAppOptions(wa);
+  }
+
+  Future<Messages?> sendWhatsApp(String line, String peer, String text,
+      {String? photo, Map<String,dynamic>? template}) async {
+    final id = SharedPreferencesMethod.getString(StorageKeys.API_ID);
+    final fields = {'to_number': toE164(peer), 'body': text, ...?template,
+      if (photo != null) 'file': await MultipartFile.fromFile(photo, contentType: DioMediaType.parse(
+          photo.toLowerCase().endsWith('.png') ? 'image/png' : photo.toLowerCase().endsWith('.jpg') || photo.toLowerCase().endsWith('.jpeg') ? 'image/jpeg' : 'application/octet-stream'))};
+    lastSendErrorBody = null;
+    final res = await BaseRequesterMethods.baseRequester.basePostAPI(
+        '${Config.BASE_URL_ITP_VOICE}$id/my-extension/chat/whatsapp/$line/send', fields,
+        useDio: true, protected: true, errorBody: (body) => lastSendErrorBody = body);
+    if (res is! Map || res['errors'] == true || res['result'] is! Map) return null;
+    return Messages.fromJson(Map<String,dynamic>.from(res['result']), rawUtc: true)
+      ..itemType = 'whatsapp';
+  }
 
   /// Send one message. [to] is the `to_numbers_list` JSON, see
   /// toNumbersListJson(); a group send lists every recipient in it and goes

@@ -624,6 +624,35 @@ class ChatController extends GetxController {
     return (peer == null || peer.isEmpty) ? const [] : [peer];
   }
 
+  Future<bool> sendWhatsApp(String line, String peer, {String? photo,
+      Map<String,dynamic>? template}) async {
+    if (isMessageLoading.value || myNumber != line || recipientNumbers.length != 1 ||
+        !sameNumber(recipientNumbers.single, peer)) return false;
+    final text = messageController.text.trim();
+    if (text.isEmpty && photo == null && template == null) return false;
+    isMessageLoading.value = true;
+    try {
+      final sent = await repo.sendWhatsApp(line, peer, text, photo: photo, template: template);
+      if (isClosed) return false;
+      if (sent == null) {
+        final error = repo.lastSendErrorBody;
+        final reason = error is Map ? (error['result'] is Map ? error['result']['error'] ?? error['message'] : error['message']) : null;
+        CustomToast.showToast(reason?.toString() ?? 'WhatsApp send could not be confirmed. Check the thread before retrying.', true);
+        if (!isCompose) await fetchChat();
+        return false;
+      }
+      if (template == null && messageController.text.trim() == text) messageController.clear();
+      sent.isDelivered = false;
+      await _onSendSucceeded(sent);
+      return true;
+    } catch (_) {
+      CustomToast.showToast('WhatsApp send could not be confirmed. Check the thread before retrying.', true);
+      return false;
+    } finally {
+      isMessageLoading.value = false;
+    }
+  }
+
   Future<void> sendMessage({bool isImage = false}) async {
     if (myNumber.isEmpty) {
       CustomToast.showToast(
