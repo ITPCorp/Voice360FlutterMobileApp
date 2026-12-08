@@ -3,13 +3,9 @@
 // mute / camera / flip / audio output / chat / reactions / raise hand / leave.
 // Everything here is the same NetPacket traffic web users see.
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -17,6 +13,8 @@ import 'package:itp_voice/spaces/meeting/meeting_manager.dart';
 import 'package:itp_voice/spaces/meeting/meeting_session.dart';
 import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/spaces/ui/map_view.dart';
+import 'package:itp_voice/widgets/audio_route_sheet.dart';
+import 'package:itp_voice/widgets/system_insets.dart';
 
 const _emoji = {
   'wave': '👋',
@@ -152,43 +150,11 @@ class _MeetingScreenState extends State<MeetingScreen> {
   Future<void> _routeSheet() async {
     final st = await MeetingManager.instance.routeState();
     if (!mounted) return;
-    final available = (st?['available'] as List?)?.map((e) => e.toString()).toList() ?? const ['earpiece', 'speaker'];
-    final current = (st?['route'] ?? '').toString();
-    final bt = st?['bluetooth_name']?.toString();
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const ListTile(title: Text('Audio output', style: TextStyle(fontWeight: FontWeight.w700))),
-          if (Platform.isIOS)
-            const ListTile(
-              leading: SizedBox(width: 40, height: 40, child: _SystemRoutePicker()),
-              title: Text('AirPods, Bluetooth, AirPlay'),
-              subtitle: Text('Opens the iPhone audio picker'),
-            ),
-          for (final r in available)
-            ListTile(
-              leading: Icon(switch (r) {
-                'speaker' => Icons.volume_up_rounded,
-                'bluetooth' => Icons.bluetooth_audio_rounded,
-                'wired' => Icons.headset_rounded,
-                _ => Icons.phone_in_talk_rounded,
-              }),
-              title: Text(switch (r) {
-                'speaker' => 'Speaker',
-                'bluetooth' => bt ?? 'Bluetooth',
-                'wired' => 'Headphones',
-                _ => 'Phone',
-              }),
-              trailing: r == current ? const Icon(Icons.check_rounded) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                unawaited(MeetingManager.instance.setRoute(r));
-              },
-            ),
-        ]),
-      ),
+    await showAudioRouteSheet(
+      context,
+      initial: st,
+      load: MeetingManager.instance.routeState,
+      onPick: (o) => MeetingManager.instance.setRoute(o.kind, device: o.id),
     );
   }
 
@@ -198,7 +164,7 @@ class _MeetingScreenState extends State<MeetingScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => BottomInset(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -349,7 +315,9 @@ class _MeetingScreenState extends State<MeetingScreen> {
       showDragHandle: true,
       builder: (ctx) => SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.75,
-        child: Column(children: [
+        child: BottomInset(
+          extra: 8,
+          child: Column(children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(session.isGuest ? session.map.name : 'Tap a room to move there',
@@ -371,6 +339,7 @@ class _MeetingScreenState extends State<MeetingScreen> {
             ),
           ),
         ]),
+        ),
       ),
     );
   }
@@ -694,11 +663,16 @@ class _ChatSheetState extends State<_ChatSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final inset = MediaQuery.of(context).viewInsets.bottom;
+    // Keyboard when it is up, else the Android nav bar / iPhone home indicator.
+    final bottom = bottomInsetOf(context);
+    final mq = MediaQuery.of(context);
+    // Shrink rather than run off the top when the keyboard is up.
+    final height = math.max(160.0,
+        math.min(mq.size.height * 0.6, mq.size.height - bottom - mq.viewPadding.top - 72));
     return Padding(
-      padding: EdgeInsets.only(bottom: inset),
+      padding: EdgeInsets.only(bottom: bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.6,
+        height: height,
         child: Column(children: [
           Expanded(
             child: Obx(() {
@@ -755,24 +729,6 @@ class _ChatSheetState extends State<_ChatSheet> {
           ),
         ]),
       ),
-    );
-  }
-}
-
-/// iOS: AVRoutePickerView (the system picker AirPods/Bluetooth/AirPlay use),
-/// registered natively as "voice360/route_picker" in AppDelegate.swift.
-class _SystemRoutePicker extends StatelessWidget {
-  const _SystemRoutePicker();
-  @override
-  Widget build(BuildContext context) {
-    if (!Platform.isIOS) return const Icon(Icons.speaker_group_rounded);
-    return UiKitView(
-      viewType: 'voice360/route_picker',
-      creationParamsCodec: const StandardMessageCodec(),
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer()),
-      },
-      hitTestBehavior: PlatformViewHitTestBehavior.opaque,
     );
   }
 }

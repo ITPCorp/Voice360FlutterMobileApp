@@ -17,6 +17,7 @@ import 'package:itp_voice/services/app_wake/wake_call.dart';
 import 'full_screen_calls.dart';
 import 'package:itp_voice/services/sip_settings.dart';
 import 'package:itp_voice/storage_keys.dart';
+import 'package:itp_voice/widgets/audio_route_sheet.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sip_ua/sip_ua.dart';
@@ -200,8 +201,14 @@ class CallWakeService with WidgetsBindingObserver implements SipUaHelperListener
         ActiveCallService.instance.onNativeAction((e['action'] ?? '').toString());
         break;
       case 'audioRoute':
-        // iOS: the audio route changed (CallKit speaker button, headset).
-        ActiveCallService.instance.applyAudioRoute(e);
+        // iOS: the audio route changed (CallKit speaker button, headset), with
+        // the new state. Android: a route or Bluetooth device changed, re-read.
+        if (Platform.isAndroid) {
+          unawaited(ActiveCallService.instance.refreshRoute());
+        } else {
+          ActiveCallService.instance.applyAudioRoute(e);
+        }
+        AudioRouteEvents.notify();
         if (MeetingCall.instance.active) MeetingCall.instance.onNativeEvent('audioRoute', {...e, 'call_id': MeetingCall.instance.id});
         break;
       case 'meetingEnd':

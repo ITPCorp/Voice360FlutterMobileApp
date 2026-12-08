@@ -93,3 +93,6 @@ windows/
 # Project-specific
 certs/
 android/.kotlin/
+
+# Rendered screenshots from test_shots/insets_shots_test.dart
+test_shots/out/

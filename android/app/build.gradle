@@ -68,6 +68,8 @@ dependencies {
     // AppWakeMessagingService extends the plugin's service and reads RemoteMessage.
     implementation 'com.google.firebase:firebase-messaging'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
+    // JVM unit tests for the audio route rules (src/test, RoutePolicyTest).
+    testImplementation 'junit:junit:4.13.2'
 }
 
 tasks.whenTaskAdded { task ->

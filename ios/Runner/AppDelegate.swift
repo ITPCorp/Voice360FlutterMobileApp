@@ -232,7 +232,7 @@ final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
       result(audioRouteState())
     case "setAudioRoute":
       do {
-        try setAudioRoute(args["route"] as? String ?? "")
+        try setAudioRoute(args["route"] as? String ?? "", device: args["device"] as? String)
         result(audioRouteState())
       } catch {
         result(FlutterError(code: "audio_route", message: error.localizedDescription, details: nil))
@@ -372,19 +372,37 @@ final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
     return ports.contains("speaker") ? "speaker" : ports.first
   }
 
+  /// `devices` lists every Bluetooth headset/car by name (HFP inputs), so the
+  /// in-call picker can switch between two connected at once.
   private func audioRouteState() -> [String: Any] {
     let session = AVAudioSession.sharedInstance()
+    let display = speakerIntent.displayRoute(outputName(session.currentRoute))
+    let outputs = session.currentRoute.outputs
     var available = ["earpiece", "speaker"]
-    var btName: String?
+    var bluetooth: [[String: Any]] = []
     for input in session.availableInputs ?? [] {
       let name = Self.routeName(input.portType)
-      if name == "bluetooth" { btName = input.portName }
+      if name == "bluetooth" {
+        let active = display == "bluetooth" && outputs.contains { $0.uid == input.uid || $0.portName == input.portName }
+        bluetooth.append(["id": "ios:" + input.uid, "kind": "bluetooth", "name": input.portName, "active": active])
+      }
       if (name == "bluetooth" || name == "wired") && !available.contains(name) { available.append(name) }
     }
+    if display == "bluetooth", !bluetooth.isEmpty, !bluetooth.contains(where: { $0["active"] as? Bool == true }) {
+      bluetooth[0]["active"] = true
+    }
+    var devices: [[String: Any]] = [["id": "earpiece", "kind": "earpiece", "name": "iPhone", "active": display == "earpiece"]]
+    if available.contains("wired") {
+      devices.append(["id": "wired", "kind": "wired", "name": "Headphones", "active": display == "wired"])
+    }
+    devices += bluetooth
+    devices.append(["id": "speaker", "kind": "speaker", "name": "Speaker", "active": display == "speaker"])
     routeSequence += 1
-    var state: [String: Any] = ["sequence": routeSequence, "available": available, "via": "avaudiosession"]
-    state["bluetooth_name"] = btName
-    state["route"] = speakerIntent.displayRoute(outputName(session.currentRoute))
+    var state: [String: Any] = ["sequence": routeSequence, "available": available, "via": "avaudiosession",
+                                "devices": devices]
+    let activeBt = bluetooth.first { $0["active"] as? Bool == true } ?? bluetooth.first
+    state["bluetooth_name"] = activeBt?["name"]
+    state["route"] = display
     return state
   }
 
@@ -430,7 +448,8 @@ final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
     }
   }
 
-  private func setAudioRoute(_ requested: String) throws {
+  /// [device] "ios:<port uid>" picks one Bluetooth device among several.
+  private func setAudioRoute(_ requested: String, device: String? = nil) throws {
     let on = requested == "toggleSpeaker" ? !speakerIntent.speakerWanted : requested == "speaker"
     let id = trace("app." + requested)
     intentRevision += 1
@@ -446,7 +465,10 @@ final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
     }
     if !on {
       let session = AVAudioSession.sharedInstance()
-      let input = session.availableInputs?.first {
+      let inputs = session.availableInputs ?? []
+      let uid = device.flatMap { $0.hasPrefix("ios:") ? String($0.dropFirst(4)) : nil }
+      let exact = uid.flatMap { u in inputs.first { $0.uid == u } }
+      let input = exact ?? inputs.first {
         requested == "earpiece" ? $0.portType == .builtInMic : Self.routeName($0.portType) == requested
       }
       try session.setPreferredInput(input)

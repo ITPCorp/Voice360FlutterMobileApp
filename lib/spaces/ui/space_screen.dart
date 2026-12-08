@@ -11,6 +11,7 @@ import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/spaces/spaces_api.dart';
 import 'package:itp_voice/spaces/spaces_presence.dart';
 import 'package:itp_voice/spaces/ui/map_view.dart';
+import 'package:itp_voice/widgets/system_insets.dart';
 
 class SpaceScreen extends StatefulWidget {
   final SpaceSummary space;
@@ -98,7 +99,7 @@ class _SpaceScreenState extends State<SpaceScreen> {
                   }
                   if (_showMap) {
                     return Padding(
-                      padding: const EdgeInsets.all(8),
+                      padding: EdgeInsets.fromLTRB(8, 8, 8, 8 + bottomInsetOf(context)),
                       child: SpaceMapView(
                         map: map,
                         library: _lib,
@@ -109,7 +110,7 @@ class _SpaceScreenState extends State<SpaceScreen> {
                   }
                   return RefreshIndicator(
                     onRefresh: () => SpacesDirectory.instance.loadPresence(widget.space.pk),
-                    child: ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
+                    child: ListView(padding: EdgeInsets.only(top: 8, bottom: 8 + bottomInsetOf(context)), children: [
                       if (elsewhere.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

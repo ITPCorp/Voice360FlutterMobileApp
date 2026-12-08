@@ -166,8 +166,8 @@ class MeetingManager with WidgetsBindingObserver {
     }
   }
 
-  Future<void> setRoute(String route) async {
-    final st = await MeetingCall.instance.setRoute(route);
+  Future<void> setRoute(String route, {String? device}) async {
+    final st = await MeetingCall.instance.setRoute(route, device: device);
     if (st != null) speakerRoute.value = (st['route'] ?? route).toString();
   }
 
@@ -227,7 +227,12 @@ class MeetingManager with WidgetsBindingObserver {
             SpacesNavigator.openMeeting();
         }
       case 'audioRoute':
-        speakerRoute.value = (d['route'] ?? speakerRoute.value).toString();
+        // iOS sends the new state; Android only says "changed".
+        if (d['route'] != null) {
+          speakerRoute.value = d['route'].toString();
+        } else {
+          unawaited(routeState());
+        }
     }
   }
 

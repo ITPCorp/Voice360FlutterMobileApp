@@ -108,6 +108,12 @@ dev_dependencies:
   flutter_lints: ^4.0.0
   flutter_launcher_icons: ^0.13.1
 
+# flutter_callkit_incoming with one Android patch (CallEndpoint tracking for the
+# per-device Bluetooth picker). See third_party/flutter_callkit_incoming/VOICE360-PATCH.md.
+dependency_overrides:
+  flutter_callkit_incoming:
+    path: third_party/flutter_callkit_incoming
+
 flutter_launcher_icons:
   android: "ic_launcher"
   ios: true

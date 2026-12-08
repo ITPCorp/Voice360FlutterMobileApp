@@ -43,6 +43,8 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
   final RxString route = 'earpiece'.obs;
   final RxList<String> routes = <String>['earpiece', 'speaker'].obs;
   final RxnString bluetoothName = RxnString();
+  /// Last native route state (with one row per Bluetooth device), for the picker.
+  Map? routeSnapshot;
   Timer? _routePoll;
   int _lastRouteSequence = 0;
   final RxBool hold = false.obs;
@@ -281,19 +283,21 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
   /// connection (Telecom owns the route there and reverts anything else);
   /// other Android calls through WebRTC's device switch; iOS through
   /// AVAudioSession (also works under CallKit).
-  Future<void> setRoute(String r) async {
+  /// [device] = an id from the route state's `devices` (one Bluetooth device
+  /// among several, e.g. a car and a headset); null = any device of kind [r].
+  Future<void> setRoute(String r, {String? device}) async {
     if (call.value == null) return;
-    _log('route -> $r');
+    _log('route -> $r ${device ?? ''}');
     try {
       if (Platform.isIOS) {
-        final snapshot = await _channel.invokeMapMethod('setAudioRoute', {'route': r});
+        final snapshot = await _channel.invokeMapMethod('setAudioRoute', {'route': r, 'device': device});
         if (snapshot != null) applyAudioRoute(snapshot);
         return;
       } else if (Platform.isAndroid) {
         route.value = r;
         speaker.value = r == 'speaker';
         final viaTelecom = await _channel
-            .invokeMethod<bool>('setAudioRoute', {'uuid': _nativeUuid, 'route': r});
+            .invokeMethod<bool>('setAudioRoute', {'uuid': _nativeUuid, 'route': r, 'device': device});
         if (viaTelecom != true) {
           // No Telecom call (outbound, in-app incoming): the WebRTC switch that
           // already works for outbound calls. Explicit device pick only for a
@@ -323,11 +327,20 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
   /// Read the route that is really in use (the system call UI, a headset
   /// connecting or Telecom can change it without us).
   Future<void> refreshRoute() async {
-    if (call.value == null || kIsWeb) return;
+    await routeState();
+  }
+
+  /// Read and apply the native route state; returns it (the picker's rows).
+  Future<Map?> routeState() async {
+    if (call.value == null || kIsWeb) return null;
     try {
       final m = await _channel.invokeMethod<dynamic>('audioRoute', {'uuid': _nativeUuid});
-      if (m is Map) applyAudioRoute(m);
+      if (m is Map) {
+        applyAudioRoute(m);
+        return m;
+      }
     } catch (_) {}
+    return null;
   }
 
   void applyAudioRoute(Map snapshot) {
@@ -340,6 +353,7 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
     }
     final output = snapshot['route'];
     if (output is! String) return; // No output during session activation.
+    routeSnapshot = snapshot;
     final changed = output != route.value;
     route.value = output;
     speaker.value = output == 'speaker';

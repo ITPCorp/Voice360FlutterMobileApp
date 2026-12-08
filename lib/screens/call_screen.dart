@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:itp_voice/controllers/call_screen_controller.dart';
 import 'package:itp_voice/design/v360.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
+import 'package:itp_voice/widgets/audio_route_sheet.dart';
 import 'package:sip_ua/sip_ua.dart';
 
 class CallScreen extends StatelessWidget {
@@ -175,33 +176,23 @@ class CallScreen extends StatelessWidget {
       };
 
   /// Speaker button: a plain toggle with only earpiece + speaker; with a
-  /// headset connected, pick the output (Phone / Speaker / Bluetooth / Headset).
+  /// headset connected, pick the output: Phone, Speaker, Headphones and one
+  /// row per Bluetooth device (car and headset at once), plus the iPhone
+  /// system picker on iOS.
   void _onAudioTap() {
     final a = con.active;
     if (!a.hasRouteChoice) {
       a.toggleSpeaker();
       return;
     }
-    Get.bottomSheet(
-      SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final r in a.routes)
-              ListTile(
-                leading: Icon(_routeIcon(r)),
-                title: Text(_routeLabel(r)),
-                trailing:
-                    a.route.value == r ? const Icon(Icons.check_rounded) : null,
-                onTap: () {
-                  Get.back();
-                  a.setRoute(r);
-                },
-              ),
-          ],
-        ),
-      ),
-      backgroundColor: Theme.of(Get.context!).colorScheme.surface,
+    final ctx = Get.context;
+    if (ctx == null) return;
+    showAudioRouteSheet(
+      ctx,
+      initial: a.routeSnapshot ??
+          {'route': a.route.value, 'available': a.routes.toList(), 'bluetooth_name': a.bluetoothName.value},
+      load: a.routeState,
+      onPick: (o) => a.setRoute(o.kind, device: o.id),
     );
   }
 

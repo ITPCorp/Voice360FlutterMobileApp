@@ -117,12 +117,14 @@ class MeetingCall {
     }
   }
 
-  Future<Map<String, dynamic>?> setRoute(String route) async {
+  /// [device] = an id from routeState()['devices'] (one Bluetooth device among several).
+  Future<Map<String, dynamic>?> setRoute(String route, {String? device}) async {
     try {
       if (Platform.isIOS) {
-        await _channel.invokeMethod<dynamic>('setAudioRoute', {'route': route});
+        await _channel.invokeMethod<dynamic>('setAudioRoute', {'route': route, 'device': device});
       } else {
-        final viaTelecom = await _channel.invokeMethod<bool>('setAudioRoute', {'uuid': _id, 'route': route});
+        final viaTelecom =
+            await _channel.invokeMethod<bool>('setAudioRoute', {'uuid': _id, 'route': route, 'device': device});
         if (viaTelecom != true) {
           if (route == 'speaker' || route == 'earpiece') {
             await Helper.setSpeakerphoneOn(route == 'speaker');

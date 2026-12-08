@@ -87,6 +87,12 @@ object AppWake {
         }
         val ch = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
         channel = ch
+        appContext?.let { AudioRoutes.install(it) }
+        // Live route changes (a Bluetooth device connects or drops) for an open
+        // audio picker. Dart re-reads the route; nothing is queued while it is away.
+        AudioRoutes.onChange = { uuid ->
+            if (channel === ch && dartReady) ch.invokeMethod("onEvent", mapOf("event" to "audioRoute", "uuid" to uuid))
+        }
         ch.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -137,12 +143,14 @@ object AppWake {
                     }
                     "setAudioRoute" -> {
                         if (call.argument<String>("route") != "earpiece") CallProximity.release()
-                        // true = done through Telecom; false = no Telecom call, Dart uses WebRTC.
-                        result.success(AudioRoutes.setTelecomRoute(
-                            call.argument<String>("uuid"), call.argument<String>("route") ?: "earpiece"))
+                        // true = done natively (Telecom, or a pinned Bluetooth device);
+                        // false = Dart switches through WebRTC.
+                        val ctx = appContext
+                        result.success(ctx != null && AudioRoutes.select(ctx, call.argument<String>("uuid"),
+                            call.argument<String>("route") ?: "earpiece", call.argument<String>("device")))
                     }
                     "callEnded" -> {
-                        appContext?.let { CallOngoingService.stop(it) }
+                        appContext?.let { CallOngoingService.stop(it); AudioRoutes.callEnded(it) }
                         result.success(null)
                     }
                     "meetingStart" -> {
