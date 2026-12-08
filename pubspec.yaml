@@ -88,6 +88,9 @@ dependencies:
   # Voice360 Spaces (lib/spaces): LiveKit rooms, guest links, ids.
   # 2.13.2 is the newest without the livekit_ffi native-assets library.
   livekit_client: 2.13.2
+  # livekit_client pulls connectivity_plus ^7; 7.1.0+ needs androidx.core 1.18
+  # (AGP 8.9.1). This project is on AGP 8.7.3.
+  connectivity_plus: 7.0.0
   app_links: ^7.0.0
   uuid: ^4.5.1
   http: ^1.2.0

@@ -49,6 +49,8 @@ class _MeetingScreenState extends State<MeetingScreen> {
   final _rand = math.Random();
   Timer? _sweep;
   Worker? _gone;
+  List<String>? _stats;
+  Timer? _statsTimer;
 
   @override
   void initState() {
@@ -59,6 +61,11 @@ class _MeetingScreenState extends State<MeetingScreen> {
       final now = DateTime.now();
       setState(() => _floating.removeWhere((f) => now.difference(f.at).inMilliseconds > 2600));
     });
+    _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (_stats == null) return;
+      final lines = await s?.statsLines() ?? const <String>[];
+      if (mounted && _stats != null) setState(() => _stats = lines);
+    });
     _gone = ever(MeetingManager.instance.current, (v) {
       if (v == null && mounted) Get.back();
     });
@@ -68,6 +75,7 @@ class _MeetingScreenState extends State<MeetingScreen> {
   void dispose() {
     _sub?.cancel();
     _sweep?.cancel();
+    _statsTimer?.cancel();
     _gone?.dispose();
     super.dispose();
   }
@@ -254,7 +262,11 @@ class _MeetingScreenState extends State<MeetingScreen> {
             final others = tiles.where((t) => !t.isMe).toList();
             return Stack(children: [
               Column(children: [
-                _TopBar(session: session, count: others.length + 1, onMap: () => _mapSheet(session)),
+                _TopBar(
+                    session: session,
+                    count: others.length + 1,
+                    onMap: () => _mapSheet(session),
+                    onStats: () => setState(() => _stats = _stats == null ? <String>[] : null)),
                 if (session.held.value)
                   Container(
                     width: double.infinity,
@@ -286,6 +298,20 @@ class _MeetingScreenState extends State<MeetingScreen> {
                   width: 96,
                   height: 128,
                   child: _TileView(tile: me, small: true),
+                ),
+              if (_stats != null)
+                Positioned(
+                  left: 8,
+                  right: 112,
+                  top: 64,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      color: Colors.black.withValues(alpha: 0.75),
+                      child: Text(_stats!.isEmpty ? 'stats…' : _stats!.join('\n'),
+                          style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontFamily: 'monospace')),
+                    ),
+                  ),
                 ),
               for (final f in _floating)
                 _FloatingReaction(key: ObjectKey(f), f: f),
@@ -354,7 +380,8 @@ class _TopBar extends StatelessWidget {
   final MeetingSession session;
   final int count;
   final VoidCallback onMap;
-  const _TopBar({required this.session, required this.count, required this.onMap});
+  final VoidCallback onStats;
+  const _TopBar({required this.session, required this.count, required this.onMap, required this.onStats});
 
   @override
   Widget build(BuildContext context) {
@@ -369,7 +396,9 @@ class _TopBar extends StatelessWidget {
           icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
         ),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: GestureDetector(
+           onLongPress: onStats,
+           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(session.roomName.value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -377,6 +406,7 @@ class _TopBar extends StatelessWidget {
             Text('${session.spaceName} · $count here',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
           ]),
+          ),
         ),
         if (private && !session.isGuest)
           IconButton(

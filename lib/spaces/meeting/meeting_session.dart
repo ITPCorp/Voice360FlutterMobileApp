@@ -809,6 +809,36 @@ class MeetingSession {
     tiles.assignAll(list);
   }
 
+  /// Media counters for the meeting's debug panel (long-press the room name):
+  /// proves audio both ways without ears on the device.
+  Future<List<String>> statsLines() async {
+    final out = <String>[];
+    final room = _room;
+    if (room == null) return out;
+    final mic = room.localParticipant?.getTrackPublicationBySource(lk.TrackSource.microphone)?.track;
+    if (mic is lk.LocalAudioTrack) {
+      final st = await mic.getSenderStats().catchError((Object _) => null);
+      out.add('mic out: ${st?.packetsSent ?? 0} pkts, ${((st?.bytesSent ?? 0) / 1024).toStringAsFixed(1)} KB');
+    } else {
+      out.add('mic out: not published');
+    }
+    for (final rp in room.remoteParticipants.values) {
+      final pub = rp.getTrackPublicationBySource(lk.TrackSource.microphone);
+      final t = pub?.track;
+      final h = peers[rp.identity]?.hear;
+      if (t is lk.RemoteAudioTrack) {
+        final st = await t.getReceiverStats().catchError((Object _) => null);
+        out.add('${nameOf(rp.identity)} in: ${st?.packetsReceived ?? 0} pkts, '
+            '${((st?.bytesReceived ?? 0) / 1024).toStringAsFixed(1)} KB, energy ${(st?.totalAudioEnergy ?? 0).toStringAsFixed(3)}, '
+            'gain ${(peers[rp.identity]?.gain ?? 0).toStringAsFixed(2)} (${h?.reason ?? '-'})');
+      } else {
+        out.add('${nameOf(rp.identity)}: ${pub == null ? 'no mic' : (pub.subscriptionAllowed ? 'not subscribed' : 'not allowed')} (${h?.reason ?? '-'})');
+      }
+    }
+    out.add('me: ${_map.id} (${_x.toStringAsFixed(2)}, ${_y.toStringAsFixed(2)}) zone ${_audioZone?.id ?? '-'} policy ${currentPolicy().key}');
+    return out;
+  }
+
   /// Debug/test hook: what we decided for each peer.
   Map<String, Hearing?> hearingSnapshot() => {for (final p in peers.values) p.id: p.hear};
 }
