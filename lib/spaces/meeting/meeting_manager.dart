@@ -57,6 +57,7 @@ class MeetingManager with WidgetsBindingObserver {
   bool _foreground = true;
   bool _sipHold = false;
   bool _osHold = false;
+  bool _cellHold = false;
   Worker? _sipWatch;
   StreamSubscription<MeetingEvent>? _events;
 
@@ -138,6 +139,7 @@ class MeetingManager with WidgetsBindingObserver {
     _events = null;
     _sipHold = false;
     _osHold = false;
+    _cellHold = false;
     if (MeetingCall.instance.active) await MeetingCall.instance.end();
     await s?.leave();
   }
@@ -187,7 +189,7 @@ class MeetingManager with WidgetsBindingObserver {
   void _applyHold() {
     final s = current.value;
     if (s == null) return;
-    final on = _sipHold || _osHold;
+    final on = _sipHold || _osHold || _cellHold;
     unawaited(s.setHeld(on));
     unawaited(MeetingCall.instance.update(
         name: s.roomName.value, muted: !s.micOn.value, status: on ? 'On hold' : 'In meeting'));
@@ -204,7 +206,13 @@ class MeetingManager with WidgetsBindingObserver {
         unawaited(s.setMic(!muted));
         unawaited(MeetingCall.instance.update(name: s.roomName.value, muted: muted));
       case 'meetingHold':
-        _osHold = d['held']?.toString() == '1' || d['held'] == true;
+        // Two sources on Android: Telecom (plugin) and the audio-mode backstop.
+        final held = d['held']?.toString() == '1' || d['held'] == true;
+        if (d['source'] == 'audioMode') {
+          _cellHold = held;
+        } else {
+          _osHold = held;
+        }
         _applyHold();
       case 'meetingAction':
         switch ((d['action'] ?? '').toString()) {

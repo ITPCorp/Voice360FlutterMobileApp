@@ -298,12 +298,48 @@ object AppWake {
         meetingStartedAt = System.currentTimeMillis()
         context.sendBroadcast(CallkitIncomingBroadcastReceiver.getIntentStart(context, d.toBundle()))
         MeetingOngoingService.startOrUpdate(context, name, false, "Connecting…", meetingStartedAt)
+        startCellWatch(context)
         Log.d(TAG, "meeting $id started ($name)")
         return true
     }
 
+    /**
+     * Backstop for Telecom: while a cellular call is up (audio mode IN_CALL,
+     * no permission needed) the meeting is on hold, whatever Telecom did with
+     * our self-managed connection. On an emulator Telecom once left the
+     * meeting ACTIVE under an answered cellular call.
+     */
+    private var cellWatch: Runnable? = null
+    private var cellHeld = false
+
+    private fun startCellWatch(context: Context) {
+        stopCellWatch()
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val r = object : Runnable {
+            override fun run() {
+                val d = meeting ?: return
+                val inCell = am.mode == android.media.AudioManager.MODE_IN_CALL
+                if (inCell != cellHeld) {
+                    cellHeld = inCell
+                    Log.d(TAG, "meeting ${if (inCell) "held" else "resumed"} by cellular call (audio mode)")
+                    sendToDart(mapOf("event" to "meetingHold", "held" to if (inCell) "1" else "0", "call_id" to d.id, "source" to "audioMode"))
+                }
+                main.postDelayed(this, 1000)
+            }
+        }
+        cellWatch = r
+        main.postDelayed(r, 1000)
+    }
+
+    private fun stopCellWatch() {
+        cellWatch?.let { main.removeCallbacks(it) }
+        cellWatch = null
+        cellHeld = false
+    }
+
     private fun meetingEnd(context: Context) {
         val d = meeting ?: return
+        stopCellWatch()
         meeting = null
         context.sendBroadcast(CallkitIncomingBroadcastReceiver.getIntentEnded(context, d.toBundle()))
         MeetingOngoingService.stop(context)
