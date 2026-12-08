@@ -1,0 +1,301 @@
+// The one meeting this phone is in. Owns the MeetingSession (LiveKit) and the
+// OS call (meeting_call.dart) and keeps them in step with the rest of the app:
+//
+//  * a Voice360 phone call (SIP) on this phone holds the meeting and the
+//    meeting resumes when it ends;
+//  * the OS holding the meeting (cellular call, CallKit "Hold & Accept",
+//    Telecom) does the same;
+//  * going to the background pauses only the camera;
+//  * knocks, DMs, invites, bells and guests arriving show as notifications
+//    while the app is not in front.
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/widgets.dart';
+import 'package:get/get.dart';
+import 'package:itp_voice/locator.dart';
+import 'package:itp_voice/services/active_call_service.dart';
+import 'package:itp_voice/services/push_service.dart';
+import 'package:itp_voice/spaces/meeting/meeting_call.dart';
+import 'package:itp_voice/spaces/meeting/meeting_session.dart';
+import 'package:itp_voice/spaces/schema.dart';
+import 'package:itp_voice/spaces/spaces_api.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+void _log(String m) {
+  // ignore: avoid_print
+  print('[SpacesMeeting] $m');
+}
+
+/// What the pre-join screen hands over.
+class MeetingPlan {
+  final JoinGrant grant;
+  final int spacePk;
+  final String spaceName;
+  final SpaceMap map;
+  final String? zoneId;
+  final String? guestToken;
+  final Map<String, String> knownNames;
+  const MeetingPlan({
+    required this.grant,
+    required this.spacePk,
+    required this.spaceName,
+    required this.map,
+    this.zoneId,
+    this.guestToken,
+    this.knownNames = const {},
+  });
+}
+
+class MeetingManager with WidgetsBindingObserver {
+  MeetingManager._();
+  static final MeetingManager instance = MeetingManager._();
+
+  final current = Rxn<MeetingSession>();
+  final speakerRoute = 'speaker'.obs;
+  bool _observing = false;
+  bool _foreground = true;
+  bool _sipHold = false;
+  bool _osHold = false;
+  Worker? _sipWatch;
+  StreamSubscription<MeetingEvent>? _events;
+
+  bool get inMeeting => current.value != null;
+
+  Future<String?> ensurePermissions({required bool camera}) async {
+    final mic = await Permission.microphone.request();
+    if (!mic.isGranted) return 'Voice360 needs the microphone to join. Allow it in Settings.';
+    if (camera) {
+      final cam = await Permission.camera.request();
+      if (!cam.isGranted) return 'camera';
+    }
+    if (Platform.isAndroid) {
+      // The ongoing-meeting notification (Mute / Leave) needs this on Android 13+.
+      await Permission.notification.request();
+    }
+    return null;
+  }
+
+  /// Join. Throws on failure (the pre-join screen shows the error).
+  Future<MeetingSession> join(MeetingPlan plan, {required bool mic, required bool cam, bool frontCam = true}) async {
+    if (current.value != null) await leave();
+    if (!_observing) {
+      WidgetsBinding.instance.addObserver(this);
+      _observing = true;
+    }
+    final lib = await SpacesApi.instance.library();
+    final s = MeetingSession(
+      grant: plan.grant,
+      spacePk: plan.spacePk,
+      spaceName: plan.spaceName,
+      map: plan.map,
+      library: lib,
+      targetZoneId: plan.zoneId,
+      guestToken: plan.guestToken,
+      knownNames: plan.knownNames,
+    );
+    final roomTitle = _title(plan);
+    // The OS call first: CallKit activates the audio session for us, Telecom
+    // grants audio focus, and the foreground service is up before the mic opens.
+    final osOk = await MeetingCall.instance.start(name: roomTitle, video: cam, onEvent: (e, d) => _onOsEvent(s, e, d));
+    if (!osOk) _log('no OS call (unsupported or refused); audio may stop in the background');
+    current.value = s;
+    _events = s.events.stream.listen(_onMeetingEvent);
+    try {
+      await s.connect(mic: mic, cam: cam, frontCam: frontCam);
+    } catch (e) {
+      _log('connect failed: $e');
+      await _teardown();
+      rethrow;
+    }
+    await MeetingCall.instance.connected();
+    await MeetingCall.instance.update(name: roomTitle, muted: !mic);
+    _sipWatch = ever(ActiveCallService.instance.call, (_) => _syncSipHold());
+    _syncSipHold();
+    unawaited(_defaultRoute());
+    return s;
+  }
+
+  String _title(MeetingPlan plan) {
+    final z = plan.zoneId == null ? null : plan.map.zones.where((z) => z.id == plan.zoneId).firstOrNull;
+    return z != null ? '${z.name} · ${plan.spaceName}' : plan.spaceName;
+  }
+
+  Future<void> leave() async {
+    final s = current.value;
+    if (s == null) return;
+    _log('leaving');
+    await MeetingCall.instance.end();
+    await _teardown();
+  }
+
+  Future<void> _teardown() async {
+    final s = current.value;
+    current.value = null;
+    _sipWatch?.dispose();
+    _sipWatch = null;
+    await _events?.cancel();
+    _events = null;
+    _sipHold = false;
+    _osHold = false;
+    if (MeetingCall.instance.active) await MeetingCall.instance.end();
+    await s?.leave();
+  }
+
+  // ---------------------------------------------------------------- mic / route
+
+  Future<void> setMic(bool on) async {
+    final s = current.value;
+    if (s == null) return;
+    await s.setMic(on);
+    await MeetingCall.instance.setMuted(!on);
+    await MeetingCall.instance.update(name: s.roomName.value, muted: !on);
+  }
+
+  /// Meetings default to the loudspeaker unless a headset is connected (like a video call).
+  Future<void> _defaultRoute() async {
+    final st = await MeetingCall.instance.routeState();
+    if (st == null) return;
+    final available = (st['available'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+    final route = (st['route'] ?? '').toString();
+    speakerRoute.value = route;
+    if (!available.contains('bluetooth') && !available.contains('wired') && route != 'speaker') {
+      await setRoute('speaker');
+    }
+  }
+
+  Future<void> setRoute(String route) async {
+    final st = await MeetingCall.instance.setRoute(route);
+    if (st != null) speakerRoute.value = (st['route'] ?? route).toString();
+  }
+
+  Future<Map<String, dynamic>?> routeState() async {
+    final st = await MeetingCall.instance.routeState();
+    if (st != null) speakerRoute.value = (st['route'] ?? '').toString();
+    return st;
+  }
+
+  // ---------------------------------------------------------------- hold
+
+  void _syncSipHold() {
+    final sip = ActiveCallService.instance.hasCall;
+    if (sip == _sipHold) return;
+    _sipHold = sip;
+    _applyHold();
+  }
+
+  void _applyHold() {
+    final s = current.value;
+    if (s == null) return;
+    final on = _sipHold || _osHold;
+    unawaited(s.setHeld(on));
+    unawaited(MeetingCall.instance.update(
+        name: s.roomName.value, muted: !s.micOn.value, status: on ? 'On hold' : 'In meeting'));
+  }
+
+  void _onOsEvent(MeetingSession s, String event, Map<dynamic, dynamic> d) {
+    if (!identical(current.value, s)) return;
+    _log('os $event $d');
+    switch (event) {
+      case 'meetingEnd':
+        unawaited(_teardown());
+      case 'meetingMute':
+        final muted = d['muted']?.toString() == '1' || d['muted'] == true;
+        unawaited(s.setMic(!muted));
+        unawaited(MeetingCall.instance.update(name: s.roomName.value, muted: muted));
+      case 'meetingHold':
+        _osHold = d['held']?.toString() == '1' || d['held'] == true;
+        _applyHold();
+      case 'meetingAction':
+        switch ((d['action'] ?? '').toString()) {
+          case 'mute':
+            unawaited(setMic(!s.micOn.value));
+          case 'leave':
+          case 'hangup':
+            unawaited(leave());
+          case 'speaker':
+            unawaited(setRoute(speakerRoute.value == 'speaker' ? 'earpiece' : 'speaker'));
+          case 'open':
+            SpacesNavigator.openMeeting();
+        }
+      case 'audioRoute':
+        speakerRoute.value = (d['route'] ?? speakerRoute.value).toString();
+    }
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final s = current.value;
+    final fg = state == AppLifecycleState.resumed;
+    if (fg == _foreground) return;
+    _foreground = fg;
+    if (s == null) return;
+    unawaited(s.setBackground(!fg));
+    if (fg) SpacesNavigator.openMeeting();
+  }
+
+  // ---------------------------------------------------------------- notifications
+
+  void _onMeetingEvent(MeetingEvent e) {
+    if (_foreground) return;
+    final s = current.value;
+    final room = s?.roomName.value ?? 'Spaces';
+    switch (e) {
+      case KnockEvent(:final name, :final zone):
+        _notify('$name is knocking', 'On ${zone.name}. Open Voice360 to let them in.', 'spaces_knock');
+      case ChatEvent(:final name, :final text, :final dm, :final mine) when dm && !mine:
+        _notify('Message from $name', text, 'spaces_dm');
+      case InviteEvent(:final name):
+        _notify('$name invited you', 'Open Voice360 to join them.', 'spaces_invite');
+      case BellEvent(:final name):
+        _notify('$name rang the bell', room, 'spaces_bell');
+      case PeerJoinedEvent(:final name, :final guest) when guest:
+        _notify('$name arrived', 'Guest in $room', 'spaces_guest');
+      default:
+        break;
+    }
+  }
+
+  void _notify(String title, String body, String type) {
+    try {
+      unawaited(locator<PushService>().showSpacesBanner(title, body, {'type': type, 'meeting': '1'}));
+    } catch (e) {
+      _log('notify: $e');
+    }
+  }
+}
+
+/// Navigation entry points used by notifications, deep links and the OS call.
+class SpacesNavigator {
+  static const meetingRoute = '/spaces_meeting';
+  static const prejoinRoute = '/spaces_prejoin';
+  static const spaceRoute = '/spaces_space';
+
+  static void openMeeting() {
+    if (!MeetingManager.instance.inMeeting) return;
+    if (Get.key.currentState == null || Get.currentRoute == meetingRoute) return;
+    Get.toNamed(meetingRoute);
+  }
+
+  static void openGuestLink(String code) {
+    if (Get.key.currentState == null) return;
+    Get.toNamed(prejoinRoute, arguments: PrejoinArgs.guest(code));
+  }
+}
+
+/// Arguments for the pre-join screen.
+class PrejoinArgs {
+  final String? guestCode;
+  final SpaceSummary? space;
+  final String? zoneId;
+  final SpaceMap? map;
+  const PrejoinArgs.guest(String code)
+      : guestCode = code,
+        space = null,
+        zoneId = null,
+        map = null;
+  const PrejoinArgs.member(SpaceSummary this.space, SpaceMap this.map, this.zoneId) : guestCode = null;
+  bool get isGuest => guestCode != null;
+}

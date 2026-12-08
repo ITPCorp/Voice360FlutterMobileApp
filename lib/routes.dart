@@ -16,6 +16,9 @@ import 'package:itp_voice/screens/login_screen.dart';
 import 'package:itp_voice/screens/new_message_screen.dart';
 import 'package:itp_voice/screens/settings_screen.dart';
 import 'package:itp_voice/screens/voice_mail_details_screen.dart';
+import 'package:itp_voice/spaces/meeting/meeting_manager.dart';
+import 'package:itp_voice/spaces/ui/meeting_screen.dart';
+import 'package:itp_voice/spaces/ui/prejoin_screen.dart';
 
 class AppRoutes {
   static List<GetPage<dynamic>> routes = [
@@ -74,6 +77,9 @@ class AppRoutes {
       name: Routes.DEBUG_ROUTE,
       page: () => const DebugScreen(),
     ),
+    // Voice360 Spaces (lib/spaces): pre-join (guests + staff) and the meeting.
+    GetPage(name: SpacesNavigator.prejoinRoute, page: () => const PrejoinScreen()),
+    GetPage(name: SpacesNavigator.meetingRoute, page: () => const MeetingScreen(), transition: Transition.downToUp),
   ];
 }
 

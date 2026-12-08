@@ -34,13 +34,23 @@
 				<string>itpvoice</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.let.itpovice360.spaces</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>voice360</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>$(PRODUCT_NAME) needs access to the camera to take photos.</string>
+	<string>Use your camera for photos in messages and for video in Voice360 meetings.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your contacts to share contact information.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -72,6 +82,7 @@
 	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>remote-notification</string>
 		<string>voip</string>
 		<string>audio</string>

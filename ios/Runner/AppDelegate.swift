@@ -5,6 +5,8 @@ import Flutter
 import PushKit
 import UIKit
 import UserNotifications
+import AVKit
+import flutter_webrtc
 #if canImport(WebRTC)
 import WebRTC
 #endif
@@ -49,6 +51,14 @@ import WebRTC
     guard !pluginsRegistered else { return }
     pluginsRegistered = true
     GeneratedPluginRegistrant.register(with: registry)
+    // livekit_client switches flutter_webrtc's audio-session management off
+    // when it registers. SIP calls and Spaces meetings both run on
+    // flutter_webrtc's management + CallKit, so turn it back on
+    // (lib/spaces/spaces_audio.dart puts LiveKit in manual mode).
+    FlutterWebRTCPlugin.setAudioSessionManagementEnabled(true)
+    if let picker = registry.registrar(forPlugin: "Voice360RoutePicker") {
+      picker.register(RoutePickerFactory(), withId: "voice360/route_picker")
+    }
     if let registrar = registry.registrar(forPlugin: "Voice360AppWake") {
       AppWakeCalls.shared.attach(messenger: registrar.messenger())
       let inbox = FlutterMethodChannel(name: "voice360/notification_inbox", binaryMessenger: registrar.messenger())
@@ -121,8 +131,15 @@ import WebRTC
 }
 
 /// CallKit + the `voice360/app_wake` channel to Dart (CallWakeService).
-final class AppWakeCalls: NSObject, CXProviderDelegate {
+final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
   static let shared = AppWakeCalls()
+
+  // Spaces meeting registered as an outgoing CallKit call (meeting_call.dart).
+  private let callController = CXCallController()
+  private let callObserver = CXCallObserver()
+  private var meetingUUID: UUID?
+  private var meetingCallId: String?
+  private var meetingHeldBySystem = false
 
   private enum State: String { case ringing, answered, ended }
   private struct Entry {
@@ -148,13 +165,15 @@ final class AppWakeCalls: NSObject, CXProviderDelegate {
     }
     config.iconTemplateImageData = UIImage(named: "CallKitIcon")?.pngData()
     config.supportsVideo = false
-    config.maximumCallGroups = 1
+    // 2: a Voice360 call can ring while a Spaces meeting (also a CallKit call) is up.
+    config.maximumCallGroups = 2
     config.maximumCallsPerCallGroup = 1
     config.supportedHandleTypes = [.phoneNumber, .generic]
     config.includesCallsInRecents = true
     provider = CXProvider(configuration: config)
     super.init()
     provider.setDelegate(self, queue: nil)
+    callObserver.setDelegate(self, queue: nil)
     // Route changes from anywhere (CallKit's own speaker button, a headset
     // plugged in or connected) update the in-call screen's Speaker button.
     NotificationCenter.default.addObserver(
@@ -230,6 +249,34 @@ final class AppWakeCalls: NSObject, CXProviderDelegate {
       // callOngoing/callEnded drive Android's ongoing-call notification. On
       // iOS, CallKit (woken calls) and the green status-bar pill (any call
       // using the mic) bring the app back; Dart then opens the in-call screen.
+      result(nil)
+    case "meetingStart":
+      meetingStart(callId: callId, name: args["name"] as? String ?? "Voice360 meeting",
+                   video: args["video"] as? Bool ?? false, result: result)
+    case "meetingConnected":
+      if let uuid = meetingUUID { provider.reportOutgoingCall(with: uuid, connectedAt: Date()) }
+      result(nil)
+    case "meetingUpdate":
+      if let uuid = meetingUUID {
+        let update = CXCallUpdate()
+        update.localizedCallerName = args["name"] as? String
+        update.supportsHolding = true
+        update.supportsDTMF = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        provider.reportCall(with: uuid, updated: update)
+      }
+      result(nil)
+    case "meetingMute":
+      if let uuid = meetingUUID {
+        let muted = args["muted"] as? Bool ?? false
+        callController.request(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: muted))) { error in
+          if let error = error { NSLog("[Spaces] mute transaction failed: \(error)") }
+        }
+      }
+      result(nil)
+    case "meetingEnd":
+      meetingEnd()
       result(nil)
     case "beginBackground":
       result(beginBackground().rawValue)
@@ -623,6 +670,89 @@ final class AppWakeCalls: NSObject, CXProviderDelegate {
     if calls[callId]?.state == .ended { calls.removeValue(forKey: callId) }
   }
 
+  // MARK: Spaces meeting
+
+  private func meetingStart(callId: String, name: String, video: Bool, result: @escaping FlutterResult) {
+    if meetingUUID != nil { meetingEnd() }
+    let uuid = UUID(uuidString: callId) ?? UUID()
+    meetingUUID = uuid
+    meetingCallId = callId
+    meetingHeldBySystem = false
+    let handle = CXHandle(type: .generic, value: name)
+    let start = CXStartCallAction(call: uuid, handle: handle)
+    start.isVideo = video
+    start.contactIdentifier = name
+    callController.request(CXTransaction(action: start)) { [weak self] error in
+      DispatchQueue.main.async {
+        if let error = error {
+          NSLog("[Spaces] start meeting call failed: \(error)")
+          self?.meetingUUID = nil
+          self?.meetingCallId = nil
+          result(false)
+          return
+        }
+        let update = CXCallUpdate()
+        update.remoteHandle = handle
+        update.localizedCallerName = name
+        update.hasVideo = video
+        update.supportsHolding = true
+        update.supportsDTMF = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        self?.provider.reportCall(with: uuid, updated: update)
+        result(true)
+      }
+    }
+  }
+
+  private func meetingEnd() {
+    guard let uuid = meetingUUID else { return }
+    meetingUUID = nil
+    meetingCallId = nil
+    meetingHeldBySystem = false
+    callController.request(CXTransaction(action: CXEndCallAction(call: uuid))) { [weak self] error in
+      if let error = error {
+        NSLog("[Spaces] end meeting call failed: \(error)")
+        self?.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+      }
+    }
+    if !calls.values.contains(where: { $0.state == .answered }) { finishAudioCall() }
+  }
+
+  private func isMeeting(_ uuid: UUID) -> Bool { meetingUUID != nil && meetingUUID == uuid }
+
+  private func sendMeeting(_ event: String, _ extra: [String: Any] = [:]) {
+    var e = extra
+    e["event"] = event
+    e["call_id"] = meetingCallId ?? ""
+    send(e)
+  }
+
+  /// CallKit holds the meeting for another call. When every other call is
+  /// gone, take the meeting off hold ourselves (iOS does not do it for VoIP).
+  func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+    guard let uuid = meetingUUID, meetingHeldBySystem else { return }
+    let others = callObserver.calls.filter { $0.uuid != uuid && !$0.hasEnded }
+    guard others.isEmpty else { return }
+    meetingHeldBySystem = false
+    callController.request(CXTransaction(action: CXSetHeldCallAction(call: uuid, onHold: false))) { error in
+      if let error = error { NSLog("[Spaces] resume meeting failed: \(error)") }
+    }
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+    guard isMeeting(action.callUUID) else {
+      action.fail()
+      return
+    }
+    startAudioCall()
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playAndRecord, mode: action.isVideo ? .videoChat : .voiceChat,
+                             options: [.allowBluetooth, .allowBluetoothA2DP])
+    provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
+    action.fulfill()
+  }
+
   // MARK: CXProviderDelegate
 
   func providerDidReset(_ provider: CXProvider) {
@@ -649,6 +779,16 @@ final class AppWakeCalls: NSObject, CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+    if isMeeting(action.callUUID) {
+      // Leave from the lock screen / CallKit UI / a Bluetooth hang-up button.
+      sendMeeting("meetingEnd")
+      meetingUUID = nil
+      meetingCallId = nil
+      meetingHeldBySystem = false
+      if !calls.values.contains(where: { $0.state == .answered }) { finishAudioCall() }
+      action.fulfill()
+      return
+    }
     if let id = callId(for: action.callUUID) {
       if calls[id]?.state == .answered { finishAudioCall() }
       calls[id]?.state = .ended
@@ -659,12 +799,24 @@ final class AppWakeCalls: NSObject, CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+    if isMeeting(action.callUUID) {
+      sendMeeting("meetingMute", ["muted": action.isMuted ? "1" : "0"])
+      action.fulfill()
+      return
+    }
     send(["event": "mute", "uuid": action.callUUID.uuidString, "muted": action.isMuted ? "1" : "0"])
     action.fulfill()
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
-    action.fail()
+    guard isMeeting(action.callUUID) else {
+      action.fail()
+      return
+    }
+    // "Hold & Accept" for a cellular or Voice360 call, or the resume above.
+    meetingHeldBySystem = action.isOnHold
+    sendMeeting("meetingHold", ["held": action.isOnHold ? "1" : "0"])
+    action.fulfill()
   }
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
@@ -681,4 +833,28 @@ final class AppWakeCalls: NSObject, CXProviderDelegate {
     #endif
     send(["event": "audio", "active": "0"])
   }
+}
+
+/// AVRoutePickerView for the Spaces meeting's "Audio output" sheet: the same
+/// picker Control Center shows (AirPods, Bluetooth, AirPlay, iPhone, Speaker).
+final class RoutePickerFactory: NSObject, FlutterPlatformViewFactory {
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    RoutePickerPlatformView(frame: frame)
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+}
+
+final class RoutePickerPlatformView: NSObject, FlutterPlatformView {
+  private let picker: AVRoutePickerView
+  init(frame: CGRect) {
+    picker = AVRoutePickerView(frame: frame)
+    picker.prioritizesVideoDevices = false
+    picker.tintColor = .label
+    picker.activeTintColor = .systemBlue
+    super.init()
+  }
+  func view() -> UIView { picker }
 }

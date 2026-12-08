@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.cloudwebrtc.webrtc.audio.AudioSwitchManager
 import com.hiennv.flutter_callkit_incoming.CallkitIncomingBroadcastReceiver
 import com.hiennv.flutter_callkit_incoming.Data
 import com.hiennv.flutter_callkit_incoming.FlutterCallkitIncomingPlugin
@@ -75,6 +76,15 @@ object AppWake {
     private fun bindChannel(engine: FlutterEngine) {
         boundEngine = engine
         dartReady = false
+        // livekit_client turns flutter_webrtc's audio management off when it
+        // attaches (plugins attach inside the FlutterEngine constructor). SIP
+        // calls and Spaces meetings both run on flutter_webrtc's AudioSwitch +
+        // Telecom, so switch it back on (lib/spaces/spaces_audio.dart).
+        try {
+            AudioSwitchManager.setAudioSessionManagementEnabled(true)
+        } catch (e: Throwable) {
+            Log.w(TAG, "could not re-enable flutter_webrtc audio management: ${e.message}")
+        }
         val ch = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
         channel = ch
         ch.setMethodCallHandler { call, result ->
@@ -133,6 +143,34 @@ object AppWake {
                     }
                     "callEnded" -> {
                         appContext?.let { CallOngoingService.stop(it) }
+                        result.success(null)
+                    }
+                    "meetingStart" -> {
+                        val ctx = appContext
+                        result.success(ctx != null && meetingStart(ctx, call.argument<String>("call_id") ?: "",
+                            call.argument<String>("name") ?: "Voice360 meeting"))
+                    }
+                    "meetingConnected" -> {
+                        val ctx = appContext
+                        val d = meeting
+                        if (ctx != null && d != null) {
+                            ctx.sendBroadcast(CallkitIncomingBroadcastReceiver.getIntentConnected(ctx, d.toBundle()))
+                        }
+                        result.success(null)
+                    }
+                    "meetingUpdate" -> {
+                        val ctx = appContext
+                        if (ctx != null && meeting != null) {
+                            meetingName = call.argument<String>("name") ?: meetingName
+                            MeetingOngoingService.startOrUpdate(ctx, meetingName,
+                                call.argument<Boolean>("muted") == true,
+                                call.argument<String>("status") ?: "In meeting", meetingStartedAt)
+                        }
+                        result.success(null)
+                    }
+                    "meetingMute" -> result.success(null) // Android: the notification shows it (meetingUpdate).
+                    "meetingEnd" -> {
+                        appContext?.let { meetingEnd(it) }
                         result.success(null)
                     }
                     "getVoipToken" -> result.success(null)
@@ -226,6 +264,63 @@ object AppWake {
         event["native_result"] = result
         event["cold_start"] = if (cold) "1" else "0"
         sendToDart(event)
+    }
+
+    // ─────────────── Spaces meeting as a self-managed Telecom call ───────────────
+
+    private var meeting: Data? = null
+    private var meetingName = ""
+    private var meetingStartedAt = 0L
+
+    /**
+     * Register the meeting with Telecom as an outgoing self-managed call (the
+     * plugin's CallkitConnectionService: Telecom holds it for a cellular call,
+     * the plugin resumes it after) and start the meeting foreground service.
+     */
+    private fun meetingStart(context: Context, id: String, name: String): Boolean {
+        if (id.isEmpty()) return false
+        meeting?.let { meetingEnd(context) }
+        engine(context) // the plugin instance lives on the engine
+        val args = hashMapOf<String, Any?>(
+            "id" to id,
+            "nameCaller" to name,
+            "appName" to "VOICE360",
+            "handle" to "Voice360 Spaces",
+            "type" to 0,
+            "extra" to hashMapOf<String, Any?>("spaces" to "1"),
+            "callingNotification" to hashMapOf<String, Any?>("showNotification" to false),
+            "missedCallNotification" to hashMapOf<String, Any?>("showNotification" to false),
+            "android" to hashMapOf<String, Any?>("isCustomNotification" to false),
+        )
+        val d = Data(args)
+        meeting = d
+        meetingName = name
+        meetingStartedAt = System.currentTimeMillis()
+        context.sendBroadcast(CallkitIncomingBroadcastReceiver.getIntentStart(context, d.toBundle()))
+        MeetingOngoingService.startOrUpdate(context, name, false, "Connecting…", meetingStartedAt)
+        Log.d(TAG, "meeting $id started ($name)")
+        return true
+    }
+
+    private fun meetingEnd(context: Context) {
+        val d = meeting ?: return
+        meeting = null
+        context.sendBroadcast(CallkitIncomingBroadcastReceiver.getIntentEnded(context, d.toBundle()))
+        MeetingOngoingService.stop(context)
+        Log.d(TAG, "meeting ${d.id} ended")
+    }
+
+    /** Meeting notification tap or button -> Dart MeetingManager. */
+    fun meetingAction(context: Context, action: String) {
+        appContext = context.applicationContext
+        main.post {
+            val d = meeting
+            if (FlutterEngineCache.getInstance().get(ENGINE_ID) == null || d == null) {
+                if (action != "open") MeetingOngoingService.stop(context.applicationContext)
+                return@post
+            }
+            sendToDart(mapOf("event" to "meetingAction", "action" to action, "call_id" to d.id))
+        }
     }
 
     /** Ongoing-call notification tap or button -> Dart ActiveCallService. */

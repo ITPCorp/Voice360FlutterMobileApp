@@ -12,6 +12,8 @@ import 'package:itp_voice/screens/home_screen.dart';
 import 'package:itp_voice/screens/messages_screen.dart';
 import 'package:itp_voice/screens/profile_screen.dart';
 import 'package:itp_voice/screens/voice_mail_screen.dart';
+import 'package:itp_voice/spaces/spaces_presence.dart';
+import 'package:itp_voice/spaces/ui/spaces_tab.dart';
 
 class BaseScreen extends StatefulWidget {
   const BaseScreen({super.key});
@@ -70,8 +72,16 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
         Get.find<VoiceMailsController>().fetchVoiceMails();
       case 4 when Get.isRegistered<ProfileController>():
         Get.find<ProfileController>().fetchUserProfile();
+      case 5:
+        SpacesDirectory.instance.load();
     }
   }
+
+  /// Tab id 5 = Spaces, shown before Profile only when the account has a
+  /// space (SpacesDirectory.visible). Ids stay stable so push routing
+  /// (updateCurrentTab(2) etc.) keeps working.
+  static const int spacesTab = 5;
+  List<int> _visibleIds() => [0, 1, 2, 3, if (SpacesDirectory.instance.visible.value) spacesTab, 4];
 
   static const List<_Tab> _tabs = [
     _Tab(icon: Icons.dialpad_rounded, label: 'Dial'),
@@ -79,6 +89,7 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
     _Tab(icon: Icons.chat_bubble_rounded, label: 'Messages'),
     _Tab(icon: Icons.voicemail_rounded, label: 'Voicemail'),
     _Tab(icon: Icons.person_rounded, label: 'Profile'),
+    _Tab(icon: Icons.apartment_rounded, label: 'Spaces'),
   ];
 
   Widget _bodyForTab(int index) {
@@ -87,6 +98,7 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
       1 => ContactsScreen(),
       2 => MessagesScreen(),
       3 => VoiceMailScreen(),
+      spacesTab => const SpacesTab(),
       _ => ProfileScreen(),
     };
   }
@@ -110,6 +122,9 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
         }),
       ),
       bottomNavigationBar: Obx(() {
+        final ids = _visibleIds();
+        var shown = ids.indexOf(con.currentTab.value);
+        if (shown < 0) shown = 0;
         return Container(
           decoration: BoxDecoration(
             color: cs.surface,
@@ -120,13 +135,13 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
           child: SafeArea(
             top: false,
             child: NavigationBar(
-              selectedIndex: con.currentTab.value,
-              onDestinationSelected: con.updateCurrentTab,
+              selectedIndex: shown,
+              onDestinationSelected: (i) => con.updateCurrentTab(ids[i]),
               backgroundColor: cs.surface,
               indicatorColor: cs.primaryContainer,
               labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
               destinations: [
-                for (final t in _tabs)
+                for (final t in [for (final id in ids) _tabs[id]])
                   NavigationDestination(
                     icon: Icon(t.icon),
                     selectedIcon: Icon(t.icon, color: cs.primary),

@@ -19,6 +19,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         /** Ongoing-call notification tap: open the app on the in-call screen. */
         const val ACTION_OPEN_CALL = "com.appicator.itp_voice.OPEN_CALL"
+        /** Meeting notification tap: open the Spaces meeting screen. */
+        const val ACTION_OPEN_MEETING = "com.appicator.itp_voice.OPEN_MEETING"
     }
 
     override fun provideFlutterEngine(context: Context): FlutterEngine =
@@ -61,6 +63,7 @@ class MainActivity : FlutterActivity() {
     private fun openCallIfAsked(intent: Intent?) {
         if (intent?.action == SmsNotification.OPEN || intent?.action == "com.appicator.itp_voice.OPEN_RECENT") tapChannel?.invokeMethod("available", null)
         if (intent?.action == ACTION_OPEN_CALL) AppWake.callAction(this, "open")
+        if (intent?.action == ACTION_OPEN_MEETING) AppWake.meetingAction(this, "open")
     }
 
     private fun consumeNotificationTap(): Map<String, Any?>? {

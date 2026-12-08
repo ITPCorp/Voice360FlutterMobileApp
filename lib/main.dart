@@ -17,6 +17,9 @@ import 'package:itp_voice/services/active_call_service.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
 import 'package:itp_voice/widgets/on_call_bar.dart';
 import 'package:itp_voice/services/push_service.dart';
+import 'package:itp_voice/spaces/deep_links.dart';
+import 'package:itp_voice/spaces/spaces_audio.dart';
+import 'package:itp_voice/spaces/ui/meeting_bar.dart';
 import 'package:timezone/data/latest_all.dart';
 
 @pragma('vm:entry-point')
@@ -59,6 +62,10 @@ Future<void> main() async {
   // init / mismatched options / slow disk could keep main() blocked
   // for 15+ minutes. Users saw a white screen (Android) or a frozen
   // launch image (iOS) and assumed the app had crashed.
+  // Spaces: livekit_client takes over the audio session when its plugin
+  // registers. Hand it back to flutter_webrtc (the SIP path) before anything
+  // can open the microphone (spaces/spaces_audio.dart).
+  unawaited(SpacesAudio.init());
   setupLocator();
   // App-wake: native may already hold a call push (cold start from PushKit /
   // FCM). Start listening before anything else so the SIP UA starts at once.
@@ -71,6 +78,8 @@ Future<void> main() async {
   unawaited(CallWakeService.instance
       .startupGate()
       .then((_) => _bootstrapInBackground()));
+  // Guest links (https://ucx.dev.voice360.app/spaces/guest/<code>, voice360://...).
+  SpacesDeepLinks.instance.init();
   runApp(const Voice360App());
 }
 
@@ -186,7 +195,7 @@ class Voice360App extends StatelessWidget {
           if (r != null) ActiveCallService.instance.currentRoute.value = r;
         },
         builder: (context, child) =>
-            OnCallBarHost(child: child ?? const SizedBox.shrink()),
+            OnCallBarHost(child: MeetingBarHost(child: child ?? const SizedBox.shrink())),
       ),
     );
   }

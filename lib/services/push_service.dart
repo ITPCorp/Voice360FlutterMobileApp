@@ -11,6 +11,7 @@ import 'package:itp_voice/helpers/group_chat.dart';
 import 'package:itp_voice/services/contact_resolver.dart';
 import 'package:flutter/widgets.dart';
 import 'package:itp_voice/services/notification_inbox.dart';
+import 'package:itp_voice/spaces/spaces_notifications.dart';
 import 'package:itp_voice/controllers/chat_controller.dart';
 import 'package:itp_voice/controllers/voicemails_controller.dart';
 import 'package:itp_voice/services/notification_destination.dart';
@@ -356,7 +357,18 @@ class PushService {
     }
   }
 
+  /// In-meeting Spaces notices (knock, DM, invite, bell, guest arrived) while
+  /// the app is in the background.
+  Future<void> showSpacesBanner(String title, String body, Map<String, dynamic> data) =>
+      _showBanner(title, body, data, Object.hash(title, body, DateTime.now().millisecondsSinceEpoch ~/ 1000) & 0x7fffffff);
+
   void handleTap(Map<Object?, Object?> payload) {
+    // Spaces (spaces_knock, spaces_invite, spaces_bell, spaces_guest, spaces_dm):
+    // back to the meeting, or to the space the push names.
+    if ((payload['type']?.toString() ?? '').startsWith('spaces_')) {
+      SpacesNotifications.open(payload);
+      return;
+    }
     final destination = NotificationDestination.parse(payload);
     if (destination == null) return;
     _generation++;

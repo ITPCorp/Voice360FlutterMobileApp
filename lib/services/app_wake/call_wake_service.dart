@@ -12,6 +12,7 @@ import 'package:itp_voice/controllers/base_screen_controller.dart';
 import 'package:itp_voice/models/get_devices_reponse_model/devices.dart';
 import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/services/active_call_service.dart';
+import 'package:itp_voice/spaces/meeting/meeting_call.dart';
 import 'package:itp_voice/services/app_wake/wake_call.dart';
 import 'full_screen_calls.dart';
 import 'package:itp_voice/services/sip_settings.dart';
@@ -201,6 +202,14 @@ class CallWakeService with WidgetsBindingObserver implements SipUaHelperListener
       case 'audioRoute':
         // iOS: the audio route changed (CallKit speaker button, headset).
         ActiveCallService.instance.applyAudioRoute(e);
+        if (MeetingCall.instance.active) MeetingCall.instance.onNativeEvent('audioRoute', {...e, 'call_id': MeetingCall.instance.id});
+        break;
+      case 'meetingEnd':
+      case 'meetingMute':
+      case 'meetingHold':
+      case 'meetingAction':
+        // Spaces meeting registered as an OS call (spaces/meeting/meeting_call.dart).
+        MeetingCall.instance.onNativeEvent(event, e);
         break;
       case 'background':
         _foreground = false;
@@ -642,6 +651,23 @@ class CallWakeService with WidgetsBindingObserver implements SipUaHelperListener
   }
 
   void _onCallkitEvent(CallEvent? e) {
+    // Android: a Spaces meeting's self-managed Telecom connection.
+    final meeting = MeetingCall.instance;
+    if (meeting.active) {
+      switch (e) {
+        case CallEventActionCallToggleHold(:final id, :final isOnHold) when meeting.owns(id):
+          meeting.onNativeEvent('meetingHold', {'call_id': id, 'held': isOnHold});
+          return;
+        case CallEventActionCallEnded(:final callKitParams) when meeting.owns(callKitParams.id):
+          meeting.onNativeEvent('meetingEnd', {'call_id': callKitParams.id});
+          return;
+        case CallEventActionCallToggleMute(:final id, :final isMuted) when meeting.owns(id):
+          meeting.onNativeEvent('meetingMute', {'call_id': id, 'muted': isMuted});
+          return;
+        default:
+          break;
+      }
+    }
     switch (e) {
       case CallEventActionCallAccept(:final callKitParams):
         _onNativeAnswer(callKitParams.id);

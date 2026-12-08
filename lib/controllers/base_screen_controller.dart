@@ -12,6 +12,7 @@ import 'package:itp_voice/services/app_wake/call_wake_service.dart';
 import 'package:itp_voice/services/push_service.dart';
 import 'package:itp_voice/services/notification_destination.dart';
 import 'package:itp_voice/services/notification_inbox.dart';
+import 'package:itp_voice/spaces/spaces_presence.dart';
 import 'package:itp_voice/storage_keys.dart';
 import 'package:itp_voice/widgets/custom_toast.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -45,6 +46,8 @@ class BaseScreenController extends GetxController
     final socket = locator<GlobalSocketService>();
     locator<PushService>().watchMailbox(socket.events);
     socket.connect();
+    // Spaces tab: shown when GET /spaces returns at least one space.
+    SpacesDirectory.instance.start();
     super.onInit();
   }
 

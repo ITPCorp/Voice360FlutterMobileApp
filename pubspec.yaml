@@ -49,7 +49,8 @@ dependencies:
   country_pickers: ^3.0.1
   email_validator: ^3.0.0
   permission_handler: ^11.3.1
-  flutter_webrtc: ^1.4.1
+  # livekit_client pins flutter_webrtc exactly (2.13.2 -> 1.6.3); sip_ua needs ^1.2.0.
+  flutter_webrtc: 1.6.3
   shared_preferences: ^2.3.2
   proximity_sensor: ^1.3.2
   web_socket_channel: ^3.0.1
@@ -84,6 +85,12 @@ dependencies:
   # App-wake: CallKit is native (AppDelegate); on Android this gives the
   # self-managed Telecom ConnectionService + full-screen incoming call UI.
   flutter_callkit_incoming: ^3.1.6
+  # Voice360 Spaces (lib/spaces): LiveKit rooms, guest links, ids.
+  # 2.13.2 is the newest without the livekit_ffi native-assets library.
+  livekit_client: 2.13.2
+  app_links: ^7.0.0
+  uuid: ^4.5.1
+  http: ^1.2.0
   # flutter_pjsip: ^0.0.2-dev.2
 
 dev_dependencies:
