@@ -283,6 +283,22 @@ class MeetingSession {
     _tick = Timer.periodic(const Duration(milliseconds: _tickMs), (_) => _doTick());
     _stateTimer = Timer.periodic(_stateEvery, (_) => _sendState());
     _doTick();
+    // The seat was picked before anyone's position arrived: once the state
+    // packets are in, move if somebody already sits there.
+    Timer(const Duration(milliseconds: 1500), _resettle);
+  }
+
+  void _resettle() {
+    if (_closed) return;
+    final taken = peers.values.any((p) =>
+        p.placed && p.map == _map.id && math.sqrt((p.x - _x) * (p.x - _x) + (p.y - _y) * (p.y - _y)) < 0.6);
+    if (!taken) return;
+    _log('seat taken, moving');
+    _placeIn(_room0?.id ?? targetZoneId);
+    _policyApplied = '';
+    _publishAttrs();
+    _sendState();
+    _doTick();
   }
 
   Future<void> leave() async {
