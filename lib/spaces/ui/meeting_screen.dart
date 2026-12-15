@@ -374,6 +374,10 @@ class _TopBar extends StatelessWidget {
                 style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
             Text('${session.spaceName} · $count here',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            // People from other companies see the name the room sees: "Name · Company".
+            if (session.grant.external)
+              Text('You: ${session.grant.name}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
           ]),
           ),
         ),

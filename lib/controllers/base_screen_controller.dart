@@ -13,11 +13,15 @@ import 'package:itp_voice/services/push_service.dart';
 import 'package:itp_voice/services/notification_destination.dart';
 import 'package:itp_voice/services/notification_inbox.dart';
 import 'package:itp_voice/spaces/spaces_presence.dart';
+import 'package:itp_voice/spaces/spaces_notifications.dart';
 import 'package:itp_voice/storage_keys.dart';
 import 'package:itp_voice/widgets/custom_toast.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sip_ua/sip_ua.dart';
+
+/// Tab id of Spaces in the home screen (ids stay stable, base_screen.dart).
+const int kSpacesTab = 5;
 
 class BaseScreenController extends GetxController
     implements SipUaHelperListener {
@@ -46,8 +50,10 @@ class BaseScreenController extends GetxController
     final socket = locator<GlobalSocketService>();
     locator<PushService>().watchMailbox(socket.events);
     socket.connect();
-    // Spaces tab: shown when GET /spaces returns at least one space.
+    // Spaces tab: shown when the account's GET /spaces answers, or another
+    // company shared a space with this user (spaces/gate.dart).
     SpacesDirectory.instance.start();
+    SpacesNotifications.watchInvites();
     super.onInit();
   }
 

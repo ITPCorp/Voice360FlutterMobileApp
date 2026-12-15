@@ -296,6 +296,11 @@ class SpacesNavigator {
     if (Get.key.currentState == null) return;
     Get.toNamed(prejoinRoute, arguments: PrejoinArgs.guest(code));
   }
+
+  static void openShared(SharedSpace s) {
+    if (Get.key.currentState == null) return;
+    Get.toNamed(prejoinRoute, arguments: PrejoinArgs.shared(s));
+  }
 }
 
 /// Arguments for the pre-join screen.
@@ -304,11 +309,26 @@ class PrejoinArgs {
   final SpaceSummary? space;
   final String? zoneId;
   final SpaceMap? map;
+
+  /// A space another company shared with this user (accepted).
+  final SharedSpace? shared;
   const PrejoinArgs.guest(String code)
       : guestCode = code,
         space = null,
         zoneId = null,
+        map = null,
+        shared = null;
+  const PrejoinArgs.member(SpaceSummary this.space, SpaceMap this.map, this.zoneId)
+      : guestCode = null,
+        shared = null;
+  const PrejoinArgs.shared(SharedSpace this.shared)
+      : guestCode = null,
+        space = null,
+        zoneId = null,
         map = null;
-  const PrejoinArgs.member(SpaceSummary this.space, SpaceMap this.map, this.zoneId) : guestCode = null;
   bool get isGuest => guestCode != null;
+  bool get isShared => shared != null;
+
+  /// Joins as a visitor (guest link or shared space): read-only, guest routes.
+  bool get visitor => isGuest || isShared;
 }

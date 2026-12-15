@@ -18,10 +18,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:get/get.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:itp_voice/spaces/codec.dart';
+import 'package:itp_voice/spaces/landing.dart';
 import 'package:itp_voice/spaces/placement.dart';
 import 'package:itp_voice/spaces/rules.dart';
 import 'package:itp_voice/spaces/schema.dart';
@@ -286,6 +288,56 @@ class MeetingSession {
     // The seat was picked before anyone's position arrived: once the state
     // packets are in, move if somebody already sits there.
     Timer(const Duration(milliseconds: 1500), _resettle);
+    final inviter = grant.inviterIdentity;
+    if (shouldLandNearInviter(guest: isGuest, lobbyZone: targetZoneId, inviter: inviter, myId: myId)) {
+      unawaited(_landNearInviter(inviter!));
+    }
+  }
+
+  /// What the landing rule did (null = stayed at the spawn). For the debug panel and tests.
+  Landing? landing;
+  ({double x, double y})? _anchor; // where we stood after landing in the open
+
+  /// A guest link or shared space with no lobby zone: wait up to 5 s for the
+  /// inviter's first position, then sit in their room or stand next to them
+  /// (landing.dart, same rule as the web's guestLanding.ts).
+  Future<void> _landNearInviter(String inviter) async {
+    final t0 = DateTime.now();
+    while (!_closed && DateTime.now().difference(t0) < kLandingWait) {
+      final p = peers[inviter];
+      if (p != null && p.placed) {
+        final l = landingFor((map: p.map, x: p.x, y: p.y, zone: p.zone), _map.id, (id) => _zones.byId[id]?.type);
+        _log('landing near $inviter: $l');
+        landing = l;
+        switch (l) {
+          case LandInZone(:final zone):
+            moveToZone(zone);
+          case LandNear(:final x, :final y):
+            _standNear(x, y);
+          case null:
+            break;
+        }
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    _log('inviter $inviter not here, staying at the spawn');
+  }
+
+  @visibleForTesting
+  Future<void> landNearInviterNow() => _landNearInviter(grant.inviterIdentity!);
+
+  void _standNear(double x, double y) {
+    final others = [for (final p in peers.values) if (p.placed && p.map == _map.id) (x: p.x, y: p.y)];
+    final spot = _spotNear(x.floor(), y.floor(), others);
+    _anchor = (x: x, y: y);
+    _x = spot.x;
+    _y = spot.y;
+    _dir = 'n';
+    _room0 = null;
+    _policyApplied = '';
+    _updateZone();
+    _doTick();
   }
 
   void _resettle() {
@@ -294,6 +346,11 @@ class MeetingSession {
         p.placed && p.map == _map.id && math.sqrt((p.x - _x) * (p.x - _x) + (p.y - _y) * (p.y - _y)) < 0.6);
     if (!taken) return;
     _log('seat taken, moving');
+    final a = _anchor;
+    if (_room0 == null && a != null) {
+      _standNear(a.x, a.y);
+      return;
+    }
     _placeIn(_room0?.id ?? targetZoneId);
     _policyApplied = '';
     _publishAttrs();
@@ -328,7 +385,7 @@ class MeetingSession {
     final others = [for (final p in peers.values) if (p.placed && p.map == _map.id) (x: p.x, y: p.y)];
     ({double x, double y, String d})? spot;
     if (zoneId != null && zoneId.isNotEmpty) spot = spotInZone(_map, zoneId, library, others: others);
-    spot ??= _spotNearSpawn(others);
+    spot ??= _spotNear(_map.spawn.x.floor(), _map.spawn.y.floor(), others);
     _x = spot.x;
     _y = spot.y;
     _dir = spot.d;
@@ -336,9 +393,9 @@ class MeetingSession {
     _updateZone(publish: false);
   }
 
-  ({double x, double y, String d}) _spotNearSpawn(List<({double x, double y})> others) {
+  /// The nearest free floor tile to (sx, sy), away from others.
+  ({double x, double y, String d}) _spotNear(int sx, int sy, List<({double x, double y})> others) {
     final blocked = blockedTiles(_map, library);
-    final sx = _map.spawn.x.floor(), sy = _map.spawn.y.floor();
     for (var r = 0; r < 12; r++) {
       for (var dy = -r; dy <= r; dy++) {
         for (var dx = -r; dx <= r; dx++) {
@@ -351,7 +408,7 @@ class MeetingSession {
         }
       }
     }
-    return (x: _map.spawn.x + 0.5, y: _map.spawn.y + 0.5, d: 's');
+    return (x: sx + 0.5, y: sy + 0.5, d: 's');
   }
 
   void _updateZone({bool publish = true}) {
@@ -372,6 +429,7 @@ class MeetingSession {
 
   /// Move to another room on the same map (staff "switch room", invite).
   void moveToZone(String zoneId) {
+    _anchor = null;
     _placeIn(zoneId);
     _policyApplied = '';
     _publishAttrs();
@@ -851,6 +909,7 @@ class MeetingSession {
         out.add('${nameOf(rp.identity)}: ${pub == null ? 'no mic' : (pub.subscriptionAllowed ? 'not subscribed' : 'not allowed')} (${h?.reason ?? '-'})');
       }
     }
+    out.add('landing: ${landing ?? (grant.inviterIdentity == null ? '-' : 'spawn/lobby')}');
     out.add('me: ${_map.id} (${_x.toStringAsFixed(2)}, ${_y.toStringAsFixed(2)}) zone ${_audioZone?.id ?? '-'} policy ${currentPolicy().key}');
     return out;
   }

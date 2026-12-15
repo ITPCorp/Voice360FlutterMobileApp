@@ -275,9 +275,19 @@ class JoinGrant {
   final Map<String, dynamic> look;
   final bool guest;
 
-  // Guest joins only (GuestJoin): the space and the lobby zone.
+  // Guest joins only (GuestJoin / ExternalJoin): the space and the lobby zone.
   final SpaceSummary? space;
   final String? lobbyZone;
+
+  /// Who made the guest link or sent the invite (`inviter.identity`, e.g. u42).
+  /// A join with no lobby zone lands next to them (landing.dart).
+  final String? inviterIdentity;
+
+  /// Someone from another company (shared space or a signed-in guest-link join).
+  /// [company] is their own company; [hostCompany] the space's.
+  final bool external;
+  final String? company;
+  final String? hostCompany;
 
   const JoinGrant({
     required this.livekitUrl,
@@ -291,7 +301,18 @@ class JoinGrant {
     this.guest = false,
     this.space,
     this.lobbyZone,
+    this.inviterIdentity,
+    this.external = false,
+    this.company,
+    this.hostCompany,
   });
+
+  /// "Name" out of "Name · Company" (voice-api names externals that way).
+  String get personName {
+    final c = company;
+    if (c != null && c.isNotEmpty && name.endsWith(' · $c')) return name.substring(0, name.length - c.length - 3);
+    return name;
+  }
 
   factory JoinGrant.fromJson(Map<String, dynamic> j) {
     final me = _m(j['me']);
@@ -305,11 +326,88 @@ class JoinGrant {
       name: _s(me['name'], _s(j['identity'])),
       extension: me['extension'] as String?,
       look: look.isEmpty ? const {'style': 'chip'} : look,
-      guest: me['guest'] == true || _s(j['identity']).startsWith('g'),
+      guest: me['guest'] == true || _s(j['identity']).startsWith('g') || _s(j['identity']).startsWith('ext:'),
       space: j['space'] is Map ? SpaceSummary.fromJson(_m(j['space'])) : null,
       lobbyZone: j['lobbyZone'] as String?,
+      inviterIdentity: _sn(_m(j['inviter'])['identity']),
+      external: me['external'] == true || _s(j['identity']).startsWith('ext:') || _sn(me['company']) != null,
+      company: _sn(me['company']),
+      hostCompany: _sn(_m(j['host'])['company']),
     );
   }
+}
+
+String? _sn(Object? v) => v is String && v.isNotEmpty ? v : null;
+
+/// A space another company shared with this user (GET /spaces/shared).
+class SharedSpace {
+  final String id; // membership id
+  final String status; // pending | accepted
+  final String invitedAt;
+  final String? acceptedAt;
+  final String company; // host company
+  final int spacePk;
+  final String spaceName;
+  final SpaceBranding branding;
+  final int online;
+
+  const SharedSpace({
+    required this.id,
+    required this.status,
+    required this.company,
+    required this.spacePk,
+    required this.spaceName,
+    this.invitedAt = '',
+    this.acceptedAt,
+    this.branding = const SpaceBranding(),
+    this.online = 0,
+  });
+
+  bool get pending => status == 'pending';
+  bool get accepted => status == 'accepted';
+
+  factory SharedSpace.fromJson(Map<String, dynamic> j) {
+    final sp = _m(j['space']);
+    return SharedSpace(
+      id: _s(j['id']),
+      status: _s(j['status'], 'pending'),
+      invitedAt: _s(j['invitedAt']),
+      acceptedAt: _sn(j['acceptedAt']),
+      company: _s(j['company']),
+      spacePk: _i(sp['pk']),
+      spaceName: _s(sp['name'], 'Space'),
+      branding: SpaceBranding.fromJson(_m(sp['branding'])),
+      online: _i(sp['online']),
+    );
+  }
+
+  /// The list as voice-api sends it. Drops rows without an id and anything
+  /// that is not pending or accepted (declined/revoked never reach the
+  /// invitee, but a newer server might send them). Pending first.
+  static List<SharedSpace> parseList(Object? r) {
+    final out = <SharedSpace>[
+      for (final e in _l(r))
+        if (e is Map) SharedSpace.fromJson(_m(e)),
+    ].where((s) => s.id.isNotEmpty && (s.pending || s.accepted)).toList();
+    out.sort((a, b) {
+      if (a.pending != b.pending) return a.pending ? -1 : 1;
+      final c = a.company.toLowerCase().compareTo(b.company.toLowerCase());
+      return c != 0 ? c : a.spaceName.toLowerCase().compareTo(b.spaceName.toLowerCase());
+    });
+    return out;
+  }
+
+  SharedSpace copyWith({String? status, int? online}) => SharedSpace(
+        id: id,
+        status: status ?? this.status,
+        invitedAt: invitedAt,
+        acceptedAt: acceptedAt,
+        company: company,
+        spacePk: spacePk,
+        spaceName: spaceName,
+        branding: branding,
+        online: online ?? this.online,
+      );
 }
 
 class GuestLinkInfo {

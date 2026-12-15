@@ -77,10 +77,10 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Tab id 5 = Spaces, shown before Profile only when the account has a
-  /// space (SpacesDirectory.visible). Ids stay stable so push routing
+  /// Tab id 5 = Spaces, shown before Profile only when Spaces is on for the
+  /// account or someone shared a space (SpacesDirectory.visible). Ids stay stable so push routing
   /// (updateCurrentTab(2) etc.) keeps working.
-  static const int spacesTab = 5;
+  static const int spacesTab = kSpacesTab;
   List<int> _visibleIds() => [0, 1, 2, 3, if (SpacesDirectory.instance.visible.value) spacesTab, 4];
 
   static const List<_Tab> _tabs = [

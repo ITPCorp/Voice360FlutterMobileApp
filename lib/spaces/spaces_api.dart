@@ -16,7 +16,13 @@ import 'package:itp_voice/storage_keys.dart';
 class SpacesApiError implements Exception {
   final int status;
   final String message;
-  const SpacesApiError(this.status, this.message);
+
+  /// voice-api's error.code (SPACES_OWN_ACCOUNT, SPACES_INVITE_PENDING, ...).
+  final String? code;
+  const SpacesApiError(this.status, this.message, {this.code});
+
+  /// 409 on POST /spaces/guest-join: the link is for the user's own account.
+  bool get ownAccount => status == 409 && code == 'SPACES_OWN_ACCOUNT';
 
   /// Guest links answer one 404 for every failure on purpose.
   bool get gone => status == 404 || status == 400 || status == 409 || status == 410;
@@ -66,8 +72,17 @@ class SpacesApi {
     } catch (_) {}
     if (res.statusCode < 200 || res.statusCode >= 300) {
       String msg = 'HTTP ${res.statusCode}';
-      if (json is Map) msg = (json['message'] ?? json['error'] ?? msg).toString();
-      throw SpacesApiError(res.statusCode, msg);
+      String? code;
+      if (json is Map) {
+        final err = json['error'];
+        if (err is Map) {
+          code = err['code']?.toString();
+          msg = (json['message'] ?? err['error_message'] ?? msg).toString();
+        } else {
+          msg = (json['message'] ?? err ?? msg).toString();
+        }
+      }
+      throw SpacesApiError(res.statusCode, msg, code: code);
     }
     if (json is Map && json.containsKey('result')) return json['result'];
     return json;
@@ -95,6 +110,35 @@ class SpacesApi {
 
   Future<JoinGrant> join(int pk) async {
     final r = await _send('POST', _member('/$pk/join'), bearer: _jwt);
+    return JoinGrant.fromJson((r as Map).cast<String, dynamic>());
+  }
+
+  // ---------------------------------------------------------------- shared with me
+  // Spaces of other companies this user was invited to (docs/SPACES.md "People
+  // from other companies"). Under the user's OWN account; these routes work
+  // even when that account has no Spaces of its own.
+
+  Future<List<SharedSpace>> shared() async => SharedSpace.parseList(await _send('GET', _member('/shared'), bearer: _jwt));
+
+  Future<SharedSpace?> acceptShared(String id) async {
+    final r = await _send('POST', _member('/shared/${Uri.encodeComponent(id)}/accept'), bearer: _jwt);
+    return r is Map ? SharedSpace.fromJson(r.cast<String, dynamic>()) : null;
+  }
+
+  Future<void> declineShared(String id) => _send('POST', _member('/shared/${Uri.encodeComponent(id)}/decline'), bearer: _jwt);
+
+  /// ExternalJoin: a guest-shaped grant (read map/assets through the guest
+  /// routes with its token). 409 SPACES_INVITE_PENDING before accept.
+  Future<JoinGrant> joinShared(String id) async {
+    final r = await _send('POST', _member('/shared/${Uri.encodeComponent(id)}/join'), bearer: _jwt);
+    return JoinGrant.fromJson((r as Map).cast<String, dynamic>());
+  }
+
+  /// A signed-in user opening ANOTHER company's guest link: a guest grant
+  /// named "Name · Company". 404 = link gone, 409 SPACES_OWN_ACCOUNT = the
+  /// link is for this user's own account (open the space as a member).
+  Future<JoinGrant> signedInGuestJoin(String code) async {
+    final r = await _send('POST', _member('/guest-join'), bearer: _jwt, body: {'code': code});
     return JoinGrant.fromJson((r as Map).cast<String, dynamic>());
   }
 
