@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -651,7 +652,7 @@ class AuthRepo {
     String? apiId = await SharedPreferencesMethod.getString(StorageKeys.API_ID);
     print("I am API ID"+StorageKeys.API_ID);
     final apiResponse = await BaseRequesterMethods.baseRequester.baseGetAPI(Endpoints.GET_USER_DATA(apiId));
-    print("I am API response"+apiResponse.toString());
+    if (kDebugMode) print("I am API response"+apiResponse.toString());
     if (apiResponse['message'] == "User details") {
       SharedPreferencesMethod.storage.setString(StorageKeys.USER_ID, apiResponse['result']['pk'].toString());
 

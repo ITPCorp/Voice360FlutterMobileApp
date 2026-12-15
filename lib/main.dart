@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -49,7 +50,16 @@ const FirebaseOptions _kAndroidFirebaseOptions = FirebaseOptions(
   storageBucket: 'voice360mobile.firebasestorage.app',
 );
 
-Future<void> main() async {
+/// Release builds write nothing through print/debugPrint: API responses, push payloads and SIP details used
+/// to land in logcat / the device console in store builds (SIP device passwords among them).
+Future<void> main() {
+  if (kReleaseMode) {
+    return runZoned(_main, zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}));
+  }
+  return _main();
+}
+
+Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // CRITICAL: get to runApp() as fast as possible. Every heavy bootstrap

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'dart:convert';
 // import 'package:alice/alice.dart';
 // import 'package:beyown_flutter/screens/widgets/custom_loader.dart';
@@ -121,14 +122,14 @@ class BaseRequester {
     String bearerAuth = 'Bearer $token';
     http.Response response;
     try {
-      print("------base request.dart-----Url----1---${url}");
+      _debugLog("------base request.dart-----Url----1---${url}");
       response = await http.get(
         Uri.parse(url),
         headers: <String, String>{'Content-Type': 'application/json; charset=UTF-8', 'Authorization': bearerAuth},
       );
-      print("------base request.dart-----baseGetAPI----2---${response.body}");
+      _debugLog("------base request.dart-----baseGetAPI----2---${response.body}");
       _logRequestOnAlice(response);
-      print("------base request.dart----line no 68-Url----3---");
+      _debugLog("------base request.dart----line no 68-Url----3---");
       // log(response.body.toString());
       if (loading == true && loading != null) {
         CustomLoader.dismisLoader();
@@ -206,16 +207,16 @@ class BaseRequester {
         if (resp.statusCode == 200) {
           // Note: resp.data is decoded JSON (Map), not a String, so concatenating
           // with a literal would throw. Use string interpolation if you need to log.
-          print('Check 1 ${resp.data}');
+          _debugLog('Check 1 ${resp.data}');
           return resp.data;
         }
         return;
       } catch (e) {
         if (e is pdio.DioError) {
-          print(e.response);
+          _debugLog(e.response);
           errorBody?.call(e.response?.data);
         } else {
-          print(e);
+          _debugLog(e);
         }
 
         // CustomToast.showToast(e.toString(), true);
@@ -224,8 +225,8 @@ class BaseRequester {
     }
 
     http.Response response;
-    print(body);
-    print(url);
+    _debugLog(body);
+    _debugLog(url);
 
     try {
       response = await http.post(
@@ -242,8 +243,8 @@ class BaseRequester {
       // CustomLoader.dismisLoader();
 
       var jsonData;
-      print(response.statusCode);
-      print(response.body);
+      _debugLog(response.statusCode);
+      _debugLog(response.body);
       if (response.statusCode == 200) {
         jsonData = json.decode(response.body);
         if (successMsg != null) {
@@ -264,7 +265,7 @@ class BaseRequester {
         throw Exception('Failed');
       }
     } catch (SocketException) {
-      print(SocketException);
+      _debugLog(SocketException);
       // CustomLoader.dismisLoader();
       return null;
     }
@@ -282,8 +283,8 @@ class BaseRequester {
     String bearerAuth = 'Bearer $token';
 
     http.Response response;
-    print(body);
-    print(url);
+    _debugLog(body);
+    _debugLog(url);
 
     try {
       response = await http.patch(Uri.parse(url),
@@ -300,8 +301,8 @@ class BaseRequester {
       // CustomLoader.dismisLoader();
 
       var jsonData;
-      print(response.statusCode);
-      print(response.body);
+      _debugLog(response.statusCode);
+      _debugLog(response.body);
       if (response.statusCode == 200) {
         jsonData = json.decode(response.body);
         if (successMsg != null) {
@@ -322,7 +323,7 @@ class BaseRequester {
         throw Exception('Failed');
       }
     } catch (SocketException) {
-      print(SocketException);
+      _debugLog(SocketException);
       // CustomLoader.dismisLoader();
       return null;
     }
@@ -366,7 +367,7 @@ class BaseRequester {
         throw Exception('Failed');
       }
     } catch (SocketException) {
-      print(SocketException);
+      _debugLog(SocketException);
       if (loading == true) CustomLoader.dismisLoader();
       return null;
     }
@@ -410,7 +411,7 @@ class BaseRequester {
         throw Exception('Failed');
       }
     } catch (SocketException) {
-      print(SocketException);
+      _debugLog(SocketException);
       if (loading == true) CustomLoader.dismisLoader();
 
       return null;
@@ -432,4 +433,10 @@ class BaseRequester {
 
 class BaseRequesterMethods {
   static var baseRequester = Get.find<BaseRequester>();
+}
+
+/// API traffic (URLs, bodies, responses) goes to the log only in debug builds. Responses carry secrets
+/// (SIP device passwords from /my-extension/devices), and release builds used to print them to logcat.
+void _debugLog(Object? message) {
+  if (kDebugMode) print(message);
 }

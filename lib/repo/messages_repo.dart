@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'dart:convert';
 import 'package:itp_voice/helpers/whatsapp_composer.dart';
 import 'package:itp_voice/helpers/config.dart';
@@ -176,7 +177,7 @@ class MessagesRepo {
           (resp["result"] as Map).cast<String, dynamic>(), rawUtc: true);
     } catch (e) {
       if (e is DioException) {
-        print(e.response);
+        if (kDebugMode) print(e.response);
       }
       print(e.toString());
       return null;
