@@ -11,7 +11,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:itp_voice/locator.dart';
 import 'package:itp_voice/services/active_call_service.dart';
@@ -143,8 +143,8 @@ class MeetingManager with WidgetsBindingObserver {
     await _teardown();
     if (!_foreground) {
       _notify(m.title, m.text, 'spaces_ended');
-    } else if (Get.key.currentState != null) {
-      Get.snackbar(m.title, m.text, snackPosition: SnackPosition.BOTTOM, duration: const Duration(seconds: 6));
+    } else {
+      SpacesNavigator.say('${m.title}. ${m.text}');
     }
   }
 
@@ -308,6 +308,29 @@ class SpacesNavigator {
     if (!MeetingManager.instance.inMeeting) return;
     if (Get.key.currentState == null || Get.currentRoute == meetingRoute) return;
     Get.toNamed(meetingRoute);
+  }
+
+  /// A message on whatever screen is showing (Get.snackbar finds no overlay right after a screen closes).
+  static void say(String text) {
+    final ctx = Get.context;
+    if (ctx == null) return;
+    ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(SnackBar(
+      content: Text(text),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 6),
+    ));
+  }
+
+  /// Leave the meeting screen. An open dialog or sheet would swallow a plain back, so close those first.
+  static void closeMeeting() {
+    final nav = Get.key.currentState;
+    if (nav == null) return;
+    var onMeeting = false;
+    nav.popUntil((r) {
+      onMeeting = r.settings.name == meetingRoute;
+      return onMeeting || r.isFirst;
+    });
+    if (onMeeting && nav.canPop()) nav.pop();
   }
 
   static void openGuestLink(String code) {

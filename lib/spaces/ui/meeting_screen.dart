@@ -65,10 +65,7 @@ class _MeetingScreenState extends State<MeetingScreen> {
       if (mounted && _stats != null) setState(() => _stats = lines);
     });
     _gone = ever(MeetingManager.instance.current, (v) {
-      if (v != null || !mounted) return;
-      // an open dialog or sheet would swallow the back: close those first, then the meeting screen
-      Get.until((r) => r.settings.name == SpacesNavigator.meetingRoute || r.isFirst);
-      if (Get.currentRoute == SpacesNavigator.meetingRoute) Get.back();
+      if (v == null && mounted) SpacesNavigator.closeMeeting();
     });
   }
 
