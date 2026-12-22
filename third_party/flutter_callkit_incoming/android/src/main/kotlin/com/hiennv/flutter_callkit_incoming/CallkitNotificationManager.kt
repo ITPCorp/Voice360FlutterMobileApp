@@ -841,7 +841,9 @@ class CallkitNotificationManager(
 
         callkitSoundPlayerManager?.stop()
 
-        context.sendBroadcast(CallkitIncomingActivity.getIntentEnded(context, isAccepted))
+        val callId = data.getString(CallkitConstants.EXTRA_CALLKIT_ID, "")
+        CallkitIncomingActivity.markEnded(callId)
+        context.sendBroadcast(CallkitIncomingActivity.getIntentEnded(context, isAccepted, callId))
         val notificationId =
             data.getString(CallkitConstants.EXTRA_CALLKIT_ID, "callkit_incoming").hashCode()
         getNotificationManager().cancel(notificationId)

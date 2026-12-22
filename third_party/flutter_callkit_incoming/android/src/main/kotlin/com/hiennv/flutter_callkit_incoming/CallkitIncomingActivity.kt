@@ -56,20 +56,39 @@ class CallkitIncomingActivity : Activity() {
                 `package` = context.packageName
             }
 
-        fun getIntentEnded(context: Context, isAccepted: Boolean): Intent {
+        /**
+         * Voice360 patch: upstream also set the activity's class name here. An intent with a component
+         * is never delivered to a receiver registered at runtime, so the full-screen ringing page
+         * stayed up after the call was over. Package only, plus the call it is about.
+         */
+        fun getIntentEnded(context: Context, isAccepted: Boolean, callId: String): Intent {
             val intent = Intent("${context.packageName}.${ACTION_ENDED_CALL_INCOMING}")
             intent.putExtra("ACCEPTED", isAccepted)
+            intent.putExtra(CallkitConstants.EXTRA_CALLKIT_ID, callId)
             intent.setPackage(context.packageName)
-            intent.setClassName(
-                context.packageName,
-                "com.hiennv.flutter_callkit_incoming.CallkitIncomingActivity"
-            )
             return intent
         }
+
+        /** Calls that are over. The page can open after its call ended (screen off, slow start). */
+        private val endedIds = LinkedHashSet<String>()
+
+        @Synchronized
+        fun markEnded(callId: String) {
+            if (callId.isEmpty()) return
+            endedIds.remove(callId)
+            endedIds.add(callId)
+            if (endedIds.size > 30) endedIds.remove(endedIds.first())
+        }
+
+        @Synchronized
+        fun hasEnded(callId: String): Boolean = callId.isNotEmpty() && endedIds.contains(callId)
     }
 
     inner class EndedCallkitIncomingBroadcastReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // another call's end must not close this one
+            val about = intent.getStringExtra(CallkitConstants.EXTRA_CALLKIT_ID) ?: ""
+            if (about.isNotEmpty() && callId.isNotEmpty() && about != callId) return
             if (!isFinishing) {
                 val isAccepted = intent.getBooleanExtra("ACCEPTED", false)
                 if (isAccepted) {
@@ -84,6 +103,7 @@ class CallkitIncomingActivity : Activity() {
     private var endedCallkitIncomingBroadcastReceiver = EndedCallkitIncomingBroadcastReceiver()
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var callId = ""
 
     private lateinit var ivBackground: ImageView
     private lateinit var llBackgroundAnimation: RippleRelativeLayout
@@ -132,6 +152,14 @@ class CallkitIncomingActivity : Activity() {
                 endedCallkitIncomingBroadcastReceiver,
                 IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}")
             )
+        }
+        // Checked after registering, so an end in between is caught by one or the other.
+        callId = intent.extras?.getBundle(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
+            ?.getString(CallkitConstants.EXTRA_CALLKIT_ID, "") ?: ""
+        if (hasEnded(callId)) {
+            Log.d(TAG, "call $callId is already over, closing")
+            finishTask()
+            return
         }
         FlutterCallkitIncomingPlugin.getInstance()?.getCallkitSoundPlayerManager()?.keepRingingOnFullScreen();
     }

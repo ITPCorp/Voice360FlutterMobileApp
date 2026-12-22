@@ -250,7 +250,12 @@ object AppWake {
             "cancel" -> {
                 val state = active[callId]
                 result = when {
-                    state == null -> "ignored (not active here)" // F4, or never shown
+                    state == null -> {
+                        // F4, or the cancel overtook its ring (FCM keeps no order): remember it,
+                        // or the ring that lands next would show for a call that is over.
+                        markEnded(context, callId)
+                        "ignored (not active here)"
+                    }
                     state == "answered" -> "ignored (answered)"
                     else -> {
                         endUi(context, callId, "missed")

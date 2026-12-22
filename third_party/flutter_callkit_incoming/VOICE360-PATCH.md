@@ -4,7 +4,13 @@ Copied from pub.dev flutter_callkit_incoming 3.1.6 (sha256 2d47db2e...) on 2026-
 through `dependency_overrides` in the app's pubspec.yaml. `example/`, `images/` and `test/` were
 left out.
 
-The only change is in `android/.../CallkitConnection.kt`: the connection keeps the CallEndpoint
+Second change (2026-12-22, Caesar: the ringing screen stayed up after the call ended): in
+`CallkitIncomingActivity.kt` + `CallkitNotificationManager.kt` the "call ended" broadcast no longer names the
+activity as its component (Android never delivers such an intent to a runtime-registered receiver, so the
+full-screen page only closed after the 90 s timeout), it carries the call id, and a page that opens after its
+call ended closes at once. Test: `android/app/src/androidTest/.../RingScreenTest.kt`.
+
+First change, `android/.../CallkitConnection.kt`: the connection keeps the CallEndpoint
 objects Telecom hands to `onCallEndpointChanged` / `onAvailableCallEndpointsChanged` (API 34+) and
 calls `CallkitConnection.routeListener` on every audio state or endpoint change. The app's
 `AudioRoutes.kt` needs both to list every connected Bluetooth device and switch to a specific one
