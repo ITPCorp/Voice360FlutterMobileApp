@@ -194,6 +194,10 @@ class MeetingSession {
   final roomLocked = false.obs;
   final error = RxnString();
   final events = StreamController<MeetingEvent>.broadcast();
+
+  /// The server ended this session while we were in it (joined on another device,
+  /// removed, space deleted, network gone for good). MeetingManager hangs up.
+  void Function(lk.DisconnectReason? reason)? onDropped;
   final chat = <ChatEvent>[].obs;
   final dmUnread = 0.obs;
 
@@ -268,7 +272,10 @@ class MeetingSession {
       ..on<lk.RoomDisconnectedEvent>((e) {
         if (_closed) return;
         _log('disconnected: ${e.reason}');
+        // while still joining, connect() throws and join() cleans up
+        final wasIn = status.value == MeetingStatus.connected || status.value == MeetingStatus.reconnecting;
         status.value = MeetingStatus.disconnected;
+        if (wasIn) onDropped?.call(e.reason);
       });
 
     status.value = MeetingStatus.connecting;

@@ -18,8 +18,10 @@ import 'package:itp_voice/services/active_call_service.dart';
 import 'package:itp_voice/services/push_service.dart';
 import 'package:itp_voice/spaces/meeting/meeting_call.dart';
 import 'package:itp_voice/spaces/meeting/meeting_session.dart';
+import 'package:itp_voice/spaces/rules.dart';
 import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/spaces/spaces_api.dart';
+import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:permission_handler/permission_handler.dart';
 
 void _log(String m) {
@@ -102,6 +104,7 @@ class MeetingManager with WidgetsBindingObserver {
     if (!osOk) _log('no OS call (unsupported or refused); audio may stop in the background');
     current.value = s;
     _events = s.events.stream.listen(_onMeetingEvent);
+    s.onDropped = (reason) => unawaited(_dropped(s, reason));
     try {
       await s.connect(mic: mic, cam: cam, frontCam: frontCam);
     } catch (e) {
@@ -128,6 +131,21 @@ class MeetingManager with WidgetsBindingObserver {
     _log('leaving');
     await MeetingCall.instance.end();
     await _teardown();
+  }
+
+  /// The server ended the session (Caesar 12/22: opened Spaces on the desktop and the phone stayed on the
+  /// meeting screen with its OS call up, still holding the Bluetooth headset). End the call, release the
+  /// audio, close the screen and say why.
+  Future<void> _dropped(MeetingSession s, lk.DisconnectReason? reason) async {
+    if (!identical(current.value, s)) return;
+    _log('dropped: $reason');
+    final m = droppedMessage(reason?.name);
+    await _teardown();
+    if (!_foreground) {
+      _notify(m.title, m.text, 'spaces_ended');
+    } else if (Get.key.currentState != null) {
+      Get.snackbar(m.title, m.text, snackPosition: SnackPosition.BOTTOM, duration: const Duration(seconds: 6));
+    }
   }
 
   Future<void> _teardown() async {

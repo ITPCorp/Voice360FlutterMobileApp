@@ -240,3 +240,11 @@ Map<String, String> peerAttrs(Map<String, String> raw) {
   }
   return a;
 }
+
+/// What to tell someone whose meeting the server ended. [reason] is LiveKit's DisconnectReason name.
+({String title, String text}) droppedMessage(String? reason) => switch (reason) {
+      'duplicateIdentity' => (title: 'You joined on another device', text: 'The meeting moved there, so it ended on this phone.'),
+      'participantRemoved' => (title: 'You were removed from the space', text: 'Ask the host if you need to come back in.'),
+      'roomDeleted' => (title: 'This space was closed', text: 'The meeting has ended.'),
+      _ => (title: 'The meeting was disconnected', text: 'Check your connection and join again.'),
+    };
