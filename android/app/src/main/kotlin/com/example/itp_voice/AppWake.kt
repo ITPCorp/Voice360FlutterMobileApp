@@ -326,13 +326,15 @@ object AppWake {
      * Cellular calls and the meeting. The app has no phone permission, so the
      * audio mode is the only sign of a cellular call (MODE_IN_CALL).
      *
-     * While our connection is on hold Telecom keeps MODE_IN_CALL after the
-     * cellular call ends (CallAudioModeStateMachine, HOLDING state re-applies
-     * the last mode), so waiting for the mode to change waits forever: the
-     * meeting never came back (Caesar 12/23). So once the meeting is held, its
-     * connection leaves Telecom; the mode then follows the cellular call alone,
-     * and when that is over the meeting registers again and resumes. The
-     * meeting itself (LiveKit + MeetingOngoingService) runs on throughout.
+     * Caesar 12/23 (S24 Ultra, Android 17): a meeting stayed on hold for good
+     * after a cellular call. Not reproduced on an API 35 emulator, so this does
+     * not trust any single sign that the call is over:
+     *  - Telecom's HOLDING state can re-apply the last mode (MODE_IN_CALL) for
+     *    as long as we are held, so a held meeting leaves Telecom; the mode then
+     *    follows the cellular call alone and the meeting registers again after.
+     *    The meeting itself (LiveKit + MeetingOngoingService) runs on throughout.
+     *  - with no cellular call, a connection still on hold is resumed, and Dart
+     *    is told again that an active one is not on hold (a lost event).
      *
      * Also a backstop: on an emulator Telecom once left the meeting ACTIVE
      * under an answered cellular call.
@@ -341,6 +343,8 @@ object AppWake {
     private var cellHeld = false
     private var heldPolls = 0
     private var steppedAside = false
+    private var sawHold = false
+    private var clearPolls = 0
 
     private fun startCellWatch(context: Context) {
         stopCellWatch()
@@ -366,6 +370,7 @@ object AppWake {
                     Log.d(TAG, "cellular call over: meeting back to Telecom")
                     rejoinTelecom(context, d)
                 }
+                reconcileHold(d, conn, inCell || mode == android.media.AudioManager.MODE_RINGTONE)
                 if (inCell != cellHeld) {
                     cellHeld = inCell
                     Log.d(TAG, "meeting ${if (inCell) "held" else "resumed"} by cellular call (audio mode)")
@@ -376,6 +381,23 @@ object AppWake {
         }
         cellWatch = r
         main.postDelayed(r, 1000)
+    }
+
+    /** After any hold: 5 s with no cellular call and the meeting is off hold, here and in Dart. */
+    private fun reconcileHold(d: Data, conn: CallkitConnection?, cellular: Boolean) {
+        if (cellular || conn?.state == Connection.STATE_HOLDING) sawHold = true
+        if (!sawHold || cellular || steppedAside) {
+            clearPolls = 0
+            return
+        }
+        if (++clearPolls < 5) return
+        clearPolls = 0
+        sawHold = false
+        if (conn?.state == Connection.STATE_HOLDING) {
+            Log.d(TAG, "meeting still held with no cellular call: resuming it")
+            conn.resumeNow()
+        }
+        sendToDart(mapOf("event" to "meetingHold", "held" to "0", "call_id" to d.id, "source" to "telecom"))
     }
 
     /** Register the meeting with Telecom again and take it off hold. */
@@ -412,6 +434,8 @@ object AppWake {
         cellHeld = false
         heldPolls = 0
         steppedAside = false
+        sawHold = false
+        clearPolls = 0
     }
 
     private fun meetingEnd(context: Context) {

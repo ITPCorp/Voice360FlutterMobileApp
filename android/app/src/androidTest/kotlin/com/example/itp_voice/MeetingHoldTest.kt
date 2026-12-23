@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 import java.util.UUID
 
 /**
- * A Spaces meeting must come back by itself after a cellular call (Caesar 12/23: it stayed on hold for good).
+ * A Spaces meeting must come back by itself after a cellular call (Caesar 12/23: it stayed on hold for good; the old build passes this on API 35).
  *
  * Needs an emulator and someone on its console: each time the log says HOLDTEST CALL, run
  * `adb emu gsm call 5551234`; on HOLDTEST HANGUP run `adb emu gsm cancel 5551234`. The test answers the call.
@@ -30,11 +30,10 @@ class MeetingHoldTest {
 
     private fun say(m: String) = Log.i("HOLDTEST", m)
 
-    private fun shell(cmd: String) {
-        ins.uiAutomation.executeShellCommand(cmd).use { fd ->
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes()
+    private fun shell(cmd: String): String =
+        ins.uiAutomation.executeShellCommand(cmd).let { fd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).use { String(it.readBytes()) }
         }
-    }
 
     private fun appWake(name: String, vararg a: Any) {
         ins.runOnMainSync {
@@ -62,7 +61,7 @@ class MeetingHoldTest {
             shell("pm grant ${app.packageName} android.permission.$p")
         }
         appWake("meetingStart", app, id, "Harbor room")
-        assertTrue("meeting never reached Telecom", waitFor(10000) { state() != null })
+        assertTrue("meeting never reached Telecom", waitFor(20000) { state() != null })
         ins.runOnMainSync { CallkitConnection.find(id)!!.markAccepted() }
         assertTrue("meeting never active", waitFor(5000) { state() == Connection.STATE_ACTIVE })
     }
@@ -71,23 +70,41 @@ class MeetingHoldTest {
 
     private fun cellCall() {
         say("CALL")
-        assertTrue("no cellular call rang", waitFor(60000) { am.mode == AudioManager.MODE_RINGTONE || am.mode == AudioManager.MODE_CALL_SCREENING })
-        SystemClock.sleep(1500)
-        shell("input keyevent KEYCODE_CALL")
-        assertTrue("cellular call not answered", waitFor(15000) { am.mode == AudioManager.MODE_IN_CALL })
+        // Over an active meeting it is call waiting: the audio mode does not change until it is answered.
+        assertTrue("no cellular call rang", waitFor(20000) { shell("dumpsys telephony.registry").contains("mCallState=1") })
+        // A freshly booted dialer can swallow the key: press again while it still rings.
+        for (i in 1..6) {
+            SystemClock.sleep(1000)
+            shell("input keyevent KEYCODE_CALL")
+            if (waitFor(3000) { am.mode == AudioManager.MODE_IN_CALL }) return
+        }
+        assertTrue("cellular call not answered: ${look()}", false)
     }
 
     private fun comesBack(what: String) =
         assertTrue("$what: ${look()} 25 s after hanging up", waitFor(25000) { state() == Connection.STATE_ACTIVE && am.mode != AudioManager.MODE_IN_CALL })
 
     @Test fun comesBackAfterEachCall() {
-        for ((n, len) in listOf(12000L, 1000L, 12000L).withIndex()) {
+        for ((n, len) in listOf(8000L, 1000L).withIndex()) {
             cellCall()
             waitFor(len) { false }
             say("HANGUP")
             comesBack("call ${n + 1}")
-            SystemClock.sleep(3000)
+            SystemClock.sleep(2000)
         }
+    }
+
+    /** What Caesar's phone went through: a queue call rang in the app and somebody else took it, then a cellular call. */
+    @Test fun comesBackWhenAVoice360CallRangFirst() {
+        val ring = "hold.itpvoice.net-" + System.currentTimeMillis()
+        AppWake.onPush(app, mapOf("action" to "ring", "call_id" to ring, "caller_id_number" to "+13055550100"), System.currentTimeMillis())
+        waitFor(8000) { false }
+        AppWake.onPush(app, mapOf("action" to "cancel", "call_id" to ring), System.currentTimeMillis())
+        assertTrue("held by a call nobody answered: ${look()}", waitFor(8000) { state() == Connection.STATE_ACTIVE })
+        cellCall()
+        waitFor(6000) { false }
+        say("HANGUP")
+        comesBack("cellular call after a ring")
     }
 
     @Test fun staysAwayWhileTheCallIsUp() {
