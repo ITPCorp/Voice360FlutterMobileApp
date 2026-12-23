@@ -60,6 +60,7 @@ class MeetingManager with WidgetsBindingObserver {
   bool _sipHold = false;
   bool _osHold = false;
   bool _cellHold = false;
+  String _routeBeforeHold = '';
   Worker? _sipWatch;
   StreamSubscription<MeetingEvent>? _events;
 
@@ -208,9 +209,29 @@ class MeetingManager with WidgetsBindingObserver {
     final s = current.value;
     if (s == null) return;
     final on = _sipHold || _osHold || _cellHold;
+    if (on && !s.held.value) _routeBeforeHold = speakerRoute.value;
+    if (!on && s.held.value) unawaited(_restoreRoute(s));
     unawaited(s.setHeld(on));
     unawaited(MeetingCall.instance.update(
         name: s.roomName.value, muted: !s.micOn.value, status: on ? 'On hold' : 'In meeting'));
+  }
+
+  /// The Resume button: back to the meeting even if the phone never told us the other call ended.
+  Future<void> resumeFromHold() async {
+    if (current.value == null) return;
+    _log('resume asked (sip $_sipHold os $_osHold cell $_cellHold)');
+    _osHold = false;
+    _cellHold = false;
+    await MeetingCall.instance.resume();
+    _applyHold();
+  }
+
+  /// Telecom starts the meeting's call again on the earpiece; go back to the loudspeaker if it was on.
+  Future<void> _restoreRoute(MeetingSession s) async {
+    if (!Platform.isAndroid || _routeBeforeHold != 'speaker') return;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (!identical(current.value, s) || s.held.value) return;
+    await _defaultRoute();
   }
 
   void _onOsEvent(MeetingSession s, String event, Map<dynamic, dynamic> d) {

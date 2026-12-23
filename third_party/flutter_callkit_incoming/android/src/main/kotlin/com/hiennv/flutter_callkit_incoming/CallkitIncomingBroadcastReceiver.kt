@@ -106,6 +106,57 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                 putExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA, data)
                 `package` = context.packageName
             }
+
+        /**
+         * Register an *outgoing* call with Telecom as a self-managed call, so the
+         * OS knows the app has an active call (and can hold it via
+         * [CallkitConnection.onHold] when e.g. a cellular call is answered).
+         * Mirrors [registerTelecomIncomingCall]; Telecom copies
+         * EXTRA_OUTGOING_CALL_EXTRAS into the ConnectionRequest handed to
+         * [CallkitConnectionService.onCreateOutgoingConnection].
+         *
+         * Voice360 patch: in the companion (was private) so the app can register
+         * a call again after a cellular call.
+         */
+        @SuppressLint("MissingPermission")
+        fun registerTelecomOutgoingCall(context: Context, data: Bundle) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val parsed = try {
+                Data.fromBundle(data)
+            } catch (e: Exception) {
+                null
+            } ?: return
+            if (parsed.id.isEmpty()) return
+            if (CallkitConnection.find(parsed.id) != null) {
+                Log.d(TAG, "Telecom call already registered id=${parsed.id} — skip")
+                return
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.MANAGE_OWN_CALLS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                Log.w(TAG, "MANAGE_OWN_CALLS not granted — Telecom outgoing skipped")
+                return
+            }
+            val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return
+            val manager = InAppCallManager(context.applicationContext)
+            val handle = manager.getPhoneAccountHandle()
+            val outgoingExtras = Bundle().apply {
+                putBundle(CallkitConnection.EXTRA_CALL_BUNDLE, data)
+            }
+            val extras = Bundle().apply {
+                putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, outgoingExtras)
+            }
+            val address = parsed.handle.ifEmpty { parsed.id }
+            try {
+                telecom.placeCall(Uri.fromParts("tel", address, null), extras)
+                Log.d(TAG, "Telecom placeCall id=${parsed.id}")
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Telecom placeCall rejected: ${e.message}")
+            } catch (e: Exception) {
+                Log.w(TAG, "Telecom placeCall error: ${e.message}")
+            }
+        }
     }
 
     // Get notification manager dynamically to handle plugin lifecycle properly
@@ -149,54 +200,6 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
             Log.w(TAG, "Telecom addNewIncomingCall rejected: ${e.message}")
         } catch (e: Exception) {
             Log.w(TAG, "Telecom addNewIncomingCall error: ${e.message}")
-        }
-    }
-
-    /**
-     * Register an *outgoing* call with Telecom as a self-managed call, so the
-     * OS knows the app has an active call (and can hold it via
-     * [CallkitConnection.onHold] when e.g. a cellular call is answered).
-     * Mirrors [registerTelecomIncomingCall]; Telecom copies
-     * EXTRA_OUTGOING_CALL_EXTRAS into the ConnectionRequest handed to
-     * [CallkitConnectionService.onCreateOutgoingConnection].
-     */
-    @SuppressLint("MissingPermission")
-    private fun registerTelecomOutgoingCall(context: Context, data: Bundle) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val parsed = try {
-            Data.fromBundle(data)
-        } catch (e: Exception) {
-            null
-        } ?: return
-        if (parsed.id.isEmpty()) return
-        if (CallkitConnection.find(parsed.id) != null) {
-            Log.d(TAG, "Telecom call already registered id=${parsed.id} — skip")
-            return
-        }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.MANAGE_OWN_CALLS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            Log.w(TAG, "MANAGE_OWN_CALLS not granted — Telecom outgoing skipped")
-            return
-        }
-        val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return
-        val manager = InAppCallManager(context.applicationContext)
-        val handle = manager.getPhoneAccountHandle()
-        val outgoingExtras = Bundle().apply {
-            putBundle(CallkitConnection.EXTRA_CALL_BUNDLE, data)
-        }
-        val extras = Bundle().apply {
-            putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
-            putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, outgoingExtras)
-        }
-        val address = parsed.handle.ifEmpty { parsed.id }
-        try {
-            telecom.placeCall(Uri.fromParts("tel", address, null), extras)
-            Log.d(TAG, "Telecom placeCall id=${parsed.id}")
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Telecom placeCall rejected: ${e.message}")
-        } catch (e: Exception) {
-            Log.w(TAG, "Telecom placeCall error: ${e.message}")
         }
     }
 

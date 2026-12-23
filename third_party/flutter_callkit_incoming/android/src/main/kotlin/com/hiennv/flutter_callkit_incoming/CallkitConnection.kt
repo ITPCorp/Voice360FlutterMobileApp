@@ -346,6 +346,24 @@ class CallkitConnection(
         finishWithCause(DisconnectCause.MISSED)
     }
 
+    /**
+     * Voice360 patch: take a held connection out of Telecom without telling
+     * Dart the call ended. While a self-managed call is HOLDING, Telecom keeps
+     * the audio mode of the last call (MODE_IN_CALL) even after the cellular
+     * call is gone, so nothing that reads the mode can see the call end.
+     * The app registers the call again when the cellular call is over.
+     */
+    fun stepAside() {
+        Log.d(TAG, "stepAside id=$callId")
+        finishWithCause(DisconnectCause.LOCAL)
+    }
+
+    /** Voice360 patch: the user asked to resume a held call. */
+    fun resumeNow() {
+        Log.d(TAG, "resumeNow id=$callId")
+        resume()
+    }
+
     private fun finishWithCause(cause: Int) {
         stopResumeWatcher()
         try {

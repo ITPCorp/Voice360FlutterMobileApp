@@ -3,12 +3,14 @@
 // mute / camera / flip / audio output / chat / reactions / raise hand / leave.
 // Everything here is the same NetPacket traffic web users see.
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
+import 'package:itp_voice/services/active_call_service.dart';
 import 'package:itp_voice/spaces/meeting/meeting_manager.dart';
 import 'package:itp_voice/spaces/meeting/meeting_session.dart';
 import 'package:itp_voice/spaces/schema.dart';
@@ -238,8 +240,19 @@ class _MeetingScreenState extends State<MeetingScreen> {
                     width: double.infinity,
                     color: Colors.amber.shade800,
                     padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-                    child: const Text('On hold for a phone call. Everyone in the room sees you as on a call.',
-                        style: TextStyle(color: Colors.white)),
+                    child: Row(children: [
+                      const Expanded(
+                        child: Text('On hold for a phone call. The room sees you as on a call.',
+                            style: TextStyle(color: Colors.white)),
+                      ),
+                      // A Voice360 call resumes the meeting itself when it ends.
+                      if (Platform.isAndroid && !ActiveCallService.instance.hasCall)
+                        TextButton(
+                          style: TextButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.black26),
+                          onPressed: MeetingManager.instance.resumeFromHold,
+                          child: const Text('Resume'),
+                        ),
+                    ]),
                   ),
                 if (session.status.value == MeetingStatus.reconnecting)
                   Container(
@@ -260,7 +273,7 @@ class _MeetingScreenState extends State<MeetingScreen> {
               if (me != null)
                 Positioned(
                   right: 12,
-                  top: 64,
+                  top: session.held.value ? 132 : 64, // below the hold banner and its Resume button
                   width: 96,
                   height: 128,
                   child: _TileView(tile: me, small: true),

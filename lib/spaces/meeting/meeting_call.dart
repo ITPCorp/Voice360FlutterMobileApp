@@ -67,6 +67,9 @@ class MeetingCall {
   /// Tell CallKit the meeting's mute changed in the app (keeps the lock screen in step).
   Future<void> setMuted(bool muted) => _invoke('meetingMute', {'muted': muted});
 
+  /// Android: take the meeting off hold now (the Resume button).
+  Future<void> resume() => _invoke('meetingResume');
+
   Future<void> end() async {
     final id = _id;
     if (id == null) return;

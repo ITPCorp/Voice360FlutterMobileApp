@@ -3,8 +3,10 @@ package com.appicator.itp_voice
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.telecom.Connection
 import android.util.Log
 import com.cloudwebrtc.webrtc.audio.AudioSwitchManager
+import com.hiennv.flutter_callkit_incoming.CallkitConnection
 import com.hiennv.flutter_callkit_incoming.CallkitIncomingBroadcastReceiver
 import com.hiennv.flutter_callkit_incoming.Data
 import com.hiennv.flutter_callkit_incoming.FlutterCallkitIncomingPlugin
@@ -177,6 +179,10 @@ object AppWake {
                         result.success(null)
                     }
                     "meetingMute" -> result.success(null) // Android: the notification shows it (meetingUpdate).
+                    "meetingResume" -> {
+                        appContext?.let { meetingResume(it) }
+                        result.success(null)
+                    }
                     "meetingEnd" -> {
                         appContext?.let { meetingEnd(it) }
                         result.success(null)
@@ -288,7 +294,7 @@ object AppWake {
     /**
      * Register the meeting with Telecom as an outgoing self-managed call (the
      * plugin's CallkitConnectionService: Telecom holds it for a cellular call,
-     * the plugin resumes it after) and start the meeting foreground service.
+     * startCellWatch resumes it after) and start the meeting foreground service.
      */
     private fun meetingStart(context: Context, id: String, name: String): Boolean {
         if (id.isEmpty()) return false
@@ -317,13 +323,24 @@ object AppWake {
     }
 
     /**
-     * Backstop for Telecom: while a cellular call is up (audio mode IN_CALL,
-     * no permission needed) the meeting is on hold, whatever Telecom did with
-     * our self-managed connection. On an emulator Telecom once left the
-     * meeting ACTIVE under an answered cellular call.
+     * Cellular calls and the meeting. The app has no phone permission, so the
+     * audio mode is the only sign of a cellular call (MODE_IN_CALL).
+     *
+     * While our connection is on hold Telecom keeps MODE_IN_CALL after the
+     * cellular call ends (CallAudioModeStateMachine, HOLDING state re-applies
+     * the last mode), so waiting for the mode to change waits forever: the
+     * meeting never came back (Caesar 12/23). So once the meeting is held, its
+     * connection leaves Telecom; the mode then follows the cellular call alone,
+     * and when that is over the meeting registers again and resumes. The
+     * meeting itself (LiveKit + MeetingOngoingService) runs on throughout.
+     *
+     * Also a backstop: on an emulator Telecom once left the meeting ACTIVE
+     * under an answered cellular call.
      */
     private var cellWatch: Runnable? = null
     private var cellHeld = false
+    private var heldPolls = 0
+    private var steppedAside = false
 
     private fun startCellWatch(context: Context) {
         stopCellWatch()
@@ -331,7 +348,24 @@ object AppWake {
         val r = object : Runnable {
             override fun run() {
                 val d = meeting ?: return
-                val inCell = am.mode == android.media.AudioManager.MODE_IN_CALL
+                val mode = am.mode
+                val inCell = mode == android.media.AudioManager.MODE_IN_CALL
+                val conn = CallkitConnection.find(d.id)
+                if (inCell && conn?.state == Connection.STATE_HOLDING) {
+                    // A few seconds, so Telecom is done switching to the cellular call.
+                    if (++heldPolls >= 3) {
+                        heldPolls = 0
+                        steppedAside = true
+                        Log.d(TAG, "meeting held by a cellular call: leaving Telecom until it ends")
+                        conn.stepAside()
+                    }
+                } else {
+                    heldPolls = 0
+                }
+                if (steppedAside && !inCell && mode != android.media.AudioManager.MODE_RINGTONE) {
+                    Log.d(TAG, "cellular call over: meeting back to Telecom")
+                    rejoinTelecom(context, d)
+                }
                 if (inCell != cellHeld) {
                     cellHeld = inCell
                     Log.d(TAG, "meeting ${if (inCell) "held" else "resumed"} by cellular call (audio mode)")
@@ -344,10 +378,40 @@ object AppWake {
         main.postDelayed(r, 1000)
     }
 
+    /** Register the meeting with Telecom again and take it off hold. */
+    private fun rejoinTelecom(context: Context, d: Data) {
+        steppedAside = false
+        CallkitIncomingBroadcastReceiver.registerTelecomOutgoingCall(context, d.toBundle())
+        var tries = 0
+        main.post(object : Runnable {
+            override fun run() {
+                if (meeting !== d) return
+                val conn = CallkitConnection.find(d.id)
+                // Refused (another call just started): the meeting still resumes, without Telecom.
+                if (conn == null && ++tries < 15) {
+                    main.postDelayed(this, 200)
+                    return
+                }
+                conn?.markAccepted()
+                sendToDart(mapOf("event" to "meetingHold", "held" to "0", "call_id" to d.id, "source" to "telecom"))
+            }
+        })
+    }
+
+    /** The Resume button: take the meeting off hold now, whatever Telecom thinks. */
+    private fun meetingResume(context: Context) {
+        val d = meeting ?: return
+        val conn = CallkitConnection.find(d.id)
+        Log.d(TAG, "meeting resume asked (connection ${conn?.state}, stepped aside $steppedAside)")
+        if (conn == null) rejoinTelecom(context, d) else conn.resumeNow()
+    }
+
     private fun stopCellWatch() {
         cellWatch?.let { main.removeCallbacks(it) }
         cellWatch = null
         cellHeld = false
+        heldPolls = 0
+        steppedAside = false
     }
 
     private fun meetingEnd(context: Context) {

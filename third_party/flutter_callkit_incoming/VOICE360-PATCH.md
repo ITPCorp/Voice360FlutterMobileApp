@@ -17,4 +17,10 @@ calls `CallkitConnection.routeListener` on every audio state or endpoint change.
 with `requestCallEndpointChange` (a car and a headset connected at the same time). The upstream
 class is final, so this cannot be done from the app.
 
+Third change (2026-12-23), `CallkitConnection.kt` + `CallkitIncomingBroadcastReceiver.kt`: `stepAside()`,
+`resumeNow()` and a public `registerTelecomOutgoingCall()`. The plugin's own resume watcher never fires without
+READ_PHONE_STATE: Telecom keeps MODE_IN_CALL for as long as our call is on hold. `AppWake.startCellWatch` takes a
+held Spaces meeting out of Telecom and registers it again when the cellular call ends.
+Test: `android/app/src/androidTest/.../MeetingHoldTest.kt`.
+
 To upgrade the plugin: copy the new version over this folder and re-apply that diff.
