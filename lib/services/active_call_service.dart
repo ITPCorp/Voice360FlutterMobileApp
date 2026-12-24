@@ -8,8 +8,12 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:get/get.dart';
 import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
+import 'package:itp_voice/services/ringback_tone.dart';
 import 'package:itp_voice/services/sip_settings.dart';
 import 'package:sip_ua/sip_ua.dart';
+// EventSdp and SdpType are not exported by sip_ua.dart.
+// ignore: implementation_imports
+import 'package:sip_ua/src/event_manager/internal_events.dart';
 
 void _log(String m) {
   // ignore: avoid_print
@@ -59,6 +63,10 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
   bool _initialized = false;
   bool _notifShown = false;
   bool _ending = false;
+
+  final RingbackTone _ringback = RingbackTone((on) {
+    _channel.invokeMethod<void>('ringback', {'on': on}).catchError((Object e) => _log('ringback failed: $e'));
+  });
 
   SIPUAHelper get helper => SipHolder.helper;
 
@@ -133,6 +141,8 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
       default:
         if (current?.id != c.id) return;
         state.value = s.state;
+        if (s.state == CallStateEnum.PROGRESS) _ringback.ringing();
+        if (s.state == CallStateEnum.ACCEPTED || s.state == CallStateEnum.CONFIRMED) _ringback.finish();
         if ((s.state == CallStateEnum.ACCEPTED || s.state == CallStateEnum.CONFIRMED) &&
             connectedAt == null &&
             CallWakeService.instance.androidWakeFor(c.id) == null) {
@@ -164,11 +174,21 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
     _log('call ${c.id} ${c.direction == Direction.incoming ? 'from' : 'to'} $number');
     // An incoming call that is still ringing is shown by the call screen or
     // the system call UI; the ongoing notification starts once it is answered.
-    if (c.direction != Direction.incoming) _pushNotification();
+    if (c.direction != Direction.incoming) {
+      _pushNotification();
+      _ringback.begin();
+      // The far end's own audio (183 with SDP, or the answer) replaces our tone.
+      c.session.on(EventSdp(), (EventSdp e) {
+        if (e.originator == Originator.remote && call.value?.id == c.id) _ringback.finish();
+      });
+    } else {
+      _ringback.finish();
+    }
   }
 
   void _clear() {
     _log('call ${call.value?.id} ended');
+    _ringback.finish();
     call.value = null;
     _syncProximity();
     state.value = CallStateEnum.NONE;
@@ -389,6 +409,7 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
     if (c == null) return;
     try {
       _ending = true;
+      _ringback.finish();
       _syncProximity();
       c.hangup();
     } catch (e) {

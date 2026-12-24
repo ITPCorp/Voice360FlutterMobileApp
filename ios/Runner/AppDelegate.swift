@@ -242,7 +242,11 @@ final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
     case "audioCallStarted":
       startAudioCall()
       result(nil)
+    case "ringback":
+      ringback.set(args["on"] as? Bool ?? false)
+      result(nil)
     case "callEnded":
+      ringback.set(false)
       finishAudioCall()
       result(nil)
     case "connected", "callOngoing":
@@ -337,6 +341,7 @@ final class AppWakeCalls: NSObject, CXProviderDelegate, CXCallObserverDelegate {
     }
   }
 
+  private let ringback = RingbackPlayer()
   private var audioCallActive = false
 
   private func startAudioCall() {
