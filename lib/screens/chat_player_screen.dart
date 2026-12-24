@@ -69,7 +69,7 @@ class _ChatPlayerScreenState extends State<ChatPlayerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(title),
+        title: Text(title, style: const TextStyle(color: Colors.white)),
         leading: CloseButton(onPressed: () => Navigator.pop(context)),
       ),
       body: SafeArea(
