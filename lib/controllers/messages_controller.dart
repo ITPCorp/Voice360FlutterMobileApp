@@ -13,6 +13,18 @@ import 'package:itp_voice/services/global_socket_service.dart';
 import 'package:itp_voice/services/numbers_service.dart';
 import 'package:itp_voice/services/threads_cache.dart';
 
+/// Copy a conversation's newest message onto its list row. False when the row
+/// is already as new.
+bool showNewerMessage(MessageThreads row, {String? text, String? timestamp}) {
+  final at = DateTime.tryParse(timestamp ?? '');
+  if (at == null) return false;
+  final shown = DateTime.tryParse(row.lastUpdated ?? '');
+  if (shown != null && !at.isAfter(shown)) return false;
+  row.lastMessage = text ?? '';
+  row.lastUpdated = at.toUtc().toIso8601String();
+  return true;
+}
+
 class MessagesController extends GetxController {
   MessagesRepo repo = MessagesRepo();
 
@@ -64,6 +76,17 @@ class MessagesController extends GetxController {
     allThreads.assignAll(cached);
     locator<ThreadsCache>().prime(from, cached);
     _hydratedFromCache = true;
+  }
+
+  /// Leaving a conversation: put its newest message on its row right away,
+  /// then ask the server, which also settles the order and unread counts.
+  void conversationClosed(int? pk, {String? text, String? timestamp}) {
+    final row = allThreads.firstWhereOrNull((t) => t.pk == pk);
+    if (row != null && showNewerMessage(row, text: text, timestamp: timestamp)) {
+      allThreads.refresh();
+      filteredThreads.refresh();
+    }
+    loadThreads();
   }
 
   /// Refresh — fetch the first page, replace the list.
@@ -209,7 +232,11 @@ class MessagesController extends GetxController {
     final socket = locator<GlobalSocketService>();
     socket.connect();
     _socketSub = socket.events.listen((event) {
-      if (!event.isAnySms && !event.newMessageOnLine(selectedNumber)) return;
+      if (!event.isAnySms &&
+          !event.isReconnected &&
+          !event.newMessageOnLine(selectedNumber)) {
+        return;
+      }
       _socketDebounce?.cancel();
       _socketDebounce = Timer(const Duration(milliseconds: 600), () {
         loadThreads();

@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:itp_voice/locator.dart';
+import 'package:itp_voice/services/global_socket_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:itp_voice/controllers/base_screen_controller.dart';
@@ -27,6 +31,7 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
 
   final _updated = <int, DateTime>{};
   late final Worker _selection;
+  StreamSubscription<List<ConnectivityResult>>? _network;
 
   @override
   void initState() {
@@ -34,20 +39,36 @@ class _BaseScreenState extends State<BaseScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _updated[con.currentTab.value] = DateTime.now();
     _selection = ever(con.currentTab, _refreshIfStale);
+    // Wi-Fi to cellular kills the live connection without telling us.
+    String? network;
+    _network = Connectivity().onConnectivityChanged.listen((kinds) {
+      if (kinds.contains(ConnectivityResult.none)) return;
+      final now = (kinds.map((k) => k.name).toList()..sort()).join(',');
+      final changed = network != null && network != now;
+      network = now;
+      if (changed) {
+        locator<GlobalSocketService>().checkAlive(networkChanged: true);
+      }
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _selection.dispose();
+    _network?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        ModalRoute.of(context)?.isCurrent == true) {
+    if (state != AppLifecycleState.resumed) return;
+    locator<GlobalSocketService>().checkAlive();
+    if (ModalRoute.of(context)?.isCurrent == true) {
       _refreshIfStale(con.currentTab.value);
+    } else {
+      // A conversation is open on top; keep the list behind it current.
+      _refreshIfStale(2);
     }
   }
 

@@ -362,7 +362,7 @@ class ChatController extends GetxController {
   }
 
   void _handleSocketEvent(GlobalSocketEvent event) {
-    if (event.newMessageOnLine(myNumber)) {
+    if (event.newMessageOnLine(myNumber) || event.isReconnected) {
       _lineRefresh?.cancel();
       _lineRefresh = Timer(const Duration(milliseconds: 400), fetchChat);
       return;

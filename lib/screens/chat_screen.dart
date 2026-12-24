@@ -6,6 +6,7 @@ import 'package:itp_voice/design/widgets/v360_live_list.dart';
 import 'package:get/get.dart';
 import 'package:itp_voice/controllers/base_screen_controller.dart';
 import 'package:itp_voice/controllers/chat_controller.dart';
+import 'package:itp_voice/controllers/messages_controller.dart';
 import 'package:itp_voice/design/v360.dart';
 import 'package:itp_voice/helpers/group_chat.dart';
 import 'package:itp_voice/models/get_thread_messages_response_model/get_thread_messages_response_model.dart';
@@ -76,6 +77,18 @@ class _ChatScreenState extends State<ChatScreen> {
     _threadObserver.dispose();
     _current = false;
     _updateNotificationThread();
+    if (Get.isRegistered<MessagesController>()) {
+      final newest = con.messages?.result?.messages?.firstOrNull;
+      final pk = con.threadId.value;
+      // After this frame: the list may not rebuild while this screen unmounts.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!Get.isRegistered<MessagesController>()) return;
+        Get.find<MessagesController>().conversationClosed(
+            int.tryParse('$pk'),
+            text: newest?.messageBody,
+            timestamp: newest?.messageTimestamp);
+      });
+    }
     con.onDelete();
     _scroll.dispose();
     super.dispose();

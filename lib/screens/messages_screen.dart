@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:itp_voice/design/widgets/v360_live_list.dart';
 import 'package:get/get.dart';
@@ -18,15 +20,21 @@ class MessagesScreen extends StatefulWidget {
 class _MessagesScreenState extends State<MessagesScreen> {
   final MessagesController con = Get.put(MessagesController());
   final ScrollController _scroll = ScrollController();
+  Timer? _clock;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    // "now" and "5m" are worked out when a row is drawn, so redraw them.
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _clock?.cancel();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
@@ -219,16 +227,19 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final showSecondaryPhone =
         !isGroup && displayName != conversationNumber(other) && (other ?? '').isNotEmpty;
     final unread = (t.unreadMessages ?? 0) > 0;
+    // A photo or video sent without words has no text to preview.
+    final last = (t.lastMessage ?? '').trim();
+    final preview = last.isEmpty ? 'Attachment' : last;
     return V360ListTile(
       leading: isGroup
           ? const V360GroupAvatar(size: 48)
           : V360Avatar(name: displayName, size: 48),
       title: displayName,
       subtitle: isGroup
-          ? '${groupPeopleLabel(members)} · ${t.lastMessage ?? ''}'
+          ? '${groupPeopleLabel(members)} · $preview'
           : showSecondaryPhone
-              ? '${conversationNumber(other)} · ${t.lastMessage ?? ''}'
-              : (t.lastMessage ?? ''),
+              ? '${conversationNumber(other)} · $preview'
+              : preview,
       titleStyle: TextStyle(
         fontWeight: unread ? FontWeight.w700 : FontWeight.w600,
       ),

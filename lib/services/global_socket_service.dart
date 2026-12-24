@@ -28,6 +28,11 @@ class GlobalSocketEvent {
     required this.data,
   });
 
+  /// Sent by the app itself when the connection comes back after a drop:
+  /// whatever arrived in between was missed, so listeners reload.
+  static const reconnectedType = 'app.reconnected';
+  bool get isReconnected => outerType == reconnectedType;
+
   bool newMessageOnLine(String? number) =>
       outerType == 'assigned_number_update' && data['action'] == 'new_message' &&
       sameNumber(data['phone_number']?.toString(), number);
@@ -47,6 +52,10 @@ class GlobalSocketEvent {
 ///   * subscribe to [events] from whichever controllers want updates
 ///   * call [disconnect] on logout
 class GlobalSocketService {
+  GlobalSocketService({WebSocketChannel Function(Uri)? open})
+      : _openChannel = open ?? WebSocketChannel.connect;
+  final WebSocketChannel Function(Uri) _openChannel;
+
   static const _wsBase = 'wss://ws.cloud.itp360.com/ws';
   static const _pingInterval = Duration(seconds: 30);
   static const _baseReconnectDelay = Duration(seconds: 5);
@@ -58,6 +67,14 @@ class GlobalSocketService {
   Timer? _reconnectTimer;
   bool _shouldReconnect = false;
   int _retries = 0;
+
+  /// A phone that changes network or sleeps can keep a dead connection that
+  /// never reports an error. The server answers every ping, so silence is
+  /// how we find out.
+  static const _maxUnansweredPings = 2;
+  int _unansweredPings = 0;
+  DateTime? _lastHeard;
+  bool _wasConnected = false;
 
   final StreamController<GlobalSocketEvent> _events =
       StreamController<GlobalSocketEvent>.broadcast();
@@ -103,8 +120,19 @@ class GlobalSocketService {
     try {
       // ignore: avoid_print
       print('[GlobalSocket] connecting to $_wsBase (account=$accountId, user=$userId)');
-      final channel = WebSocketChannel.connect(uri);
+      final channel = _openChannel(uri);
       _channel = channel;
+      _unansweredPings = 0;
+      // Failures also reach onError below, which schedules the retry.
+      channel.ready.then((_) {
+        if (!identical(channel, _channel)) return;
+        _lastHeard = DateTime.now();
+        if (_wasConnected) {
+          _events.add(GlobalSocketEvent(
+              outerType: GlobalSocketEvent.reconnectedType, data: const {}));
+        }
+        _wasConnected = true;
+      }, onError: (_) {});
       _startPing();
       _channelSub = channel.stream.listen(
         _handleRaw,
@@ -129,6 +157,8 @@ class GlobalSocketService {
 
   void _handleRaw(dynamic raw) {
     _retries = 0;
+    _unansweredPings = 0;
+    _lastHeard = DateTime.now();
     if (raw is! String) return;
     Map<String, dynamic> body;
     try {
@@ -177,11 +207,41 @@ class GlobalSocketService {
   void _startPing() {
     _pingTimer?.cancel();
     _pingTimer = Timer.periodic(_pingInterval, (_) {
+      if (_unansweredPings >= _maxUnansweredPings) {
+        _restart();
+        return;
+      }
+      _unansweredPings++;
       _send({'type': 'ping'});
     });
   }
 
+  /// Called when the app returns to the screen ([networkChanged] false) or
+  /// the phone switches network. Replaces a connection that is gone or that
+  /// has been silent too long to trust, without waiting for the retry delay.
+  void checkAlive({bool networkChanged = false}) {
+    if (!_shouldReconnect) return;
+    final heard = _lastHeard;
+    final trusted = _channel != null &&
+        heard != null &&
+        DateTime.now().difference(heard) < const Duration(seconds: 40);
+    if (trusted && !networkChanged) return;
+    _restart();
+  }
+
+  void _restart() {
+    _drop();
+    _reconnectTimer?.cancel();
+    _retries = 0;
+    connect();
+  }
+
   void _onDone() {
+    _drop();
+    if (_shouldReconnect) _scheduleReconnect();
+  }
+
+  void _drop() {
     _channelSub?.cancel();
     _channelSub = null;
     _pingTimer?.cancel();
@@ -190,7 +250,6 @@ class GlobalSocketService {
       _channel?.sink.close();
     } catch (_) {}
     _channel = null;
-    if (_shouldReconnect) _scheduleReconnect();
   }
 
   void _scheduleReconnect() {
@@ -213,6 +272,7 @@ class GlobalSocketService {
   /// Permanently tear down. Call on logout.
   Future<void> disconnect() async {
     _shouldReconnect = false;
+    _wasConnected = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _pingTimer?.cancel();
