@@ -56,7 +56,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use your microphone so the other person can hear you on calls.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose a photo to attach to a Voice360 message.</string>
+	<string>Choose a photo or video to attach to a Voice360 message.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

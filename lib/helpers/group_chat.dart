@@ -221,6 +221,14 @@ String sendErrorMessage(Object? body) {
   return '';
 }
 
+/// Why voice-api refused an attachment (SMS-02), written for the person
+/// sending: "This video is 90 seconds long...". Empty for any other failure.
+String attachmentRefusal(Object? body) {
+  final err = body is Map ? body['error'] : null;
+  if (err is! Map || (err['error_code'] ?? err['code']) != 'SMS-02') return '';
+  return err['error_detailed'] is String ? err['error_detailed'] as String : '';
+}
+
 /// voice-api's group cap: SMS-03 from the portal send, too_many_recipients
 /// from v3.
 bool isTooManyRecipientsError(Object? body) {

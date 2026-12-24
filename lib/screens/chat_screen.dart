@@ -12,6 +12,8 @@ import 'package:itp_voice/models/get_thread_messages_response_model/get_thread_m
 import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/screens/transcript_modal.dart';
 import 'package:itp_voice/services/call_media.dart';
+import 'package:itp_voice/screens/chat_player_screen.dart';
+import 'package:itp_voice/services/chat_media_kind.dart';
 import 'package:itp_voice/services/chat_photo.dart';
 import 'package:itp_voice/repo/shares_preference_repo.dart';
 import 'package:itp_voice/storage_keys.dart';
@@ -366,6 +368,67 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
+/// Photo, video, voice memo or file, each with its own look.
+class _ChatMediaView extends StatelessWidget {
+  const _ChatMediaView({required this.media});
+  final String media;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = chatMediaKind(media);
+    if (kind == ChatMediaKind.photo) return _ChatPhotoView(media: media);
+    if (kind == ChatMediaKind.file) {
+      return _row(context, Icons.insert_drive_file_outlined, chatFileLabel(media), 'Open it in the web dashboard');
+    }
+    final source = ChatPhoto.resolve(media,
+        SharedPreferencesMethod.getString(StorageKeys.API_ID),
+        SharedPreferencesMethod.getString(StorageKeys.REFRESH_TOKEN));
+    final audio = kind == ChatMediaKind.audio;
+    if (source == null) {
+      return _row(context, Icons.error_outline, audio ? 'Voice message unavailable' : 'Video unavailable', null);
+    }
+    void play() => Navigator.of(context).push(MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => ChatPlayerScreen(media: source, isAudio: audio)));
+    if (audio) {
+      return InkWell(onTap: play,
+          child: _row(context, Icons.play_circle_fill_rounded, 'Voice message', 'Tap to play'));
+    }
+    return AspectRatio(
+      aspectRatio: 4 / 3,
+      child: Semantics(
+        button: true,
+        label: 'Play video',
+        child: InkWell(
+          onTap: play,
+          child: Stack(fit: StackFit.expand, children: [
+            const ColoredBox(color: Colors.black),
+            if (source.preview != source.original)
+              Image.network(source.preview.toString(), headers: source.headers,
+                  cacheWidth: 512, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+            const Center(child: DecoratedBox(
+              decoration: BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+              child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 56))),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, IconData icon, String title, String? subtitle) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 36),
+          const SizedBox(width: V360Spacing.s2),
+          Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: Theme.of(context).textTheme.bodyLarge),
+            if (subtitle != null) Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          ])),
+        ],
+      );
+}
+
 class _ChatPhotoView extends StatelessWidget {
   const _ChatPhotoView({required this.media});
   final String media;
@@ -479,7 +542,7 @@ class _MessageBubble extends StatelessWidget {
                             bottom: body.isEmpty ? 0 : V360Spacing.s2),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(V360Radius.lg),
-                          child: _ChatPhotoView(media: message.messageMmsMedia.toString()),
+                          child: _ChatMediaView(media: message.messageMmsMedia.toString()),
                         ),
                       ),
                     if (body.isNotEmpty)
@@ -585,7 +648,7 @@ class _ComposerInput extends StatelessWidget {
                 IconButton(
                   icon: Icon(Icons.image_outlined, color: cs.onSurfaceVariant),
                   onPressed: onPhoto,
-                  tooltip: 'Attach image',
+                  tooltip: 'Attach photo or video',
                 ),
                 Expanded(
                   child: ConstrainedBox(

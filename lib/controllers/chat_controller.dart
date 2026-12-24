@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:itp_voice/services/chat_media_kind.dart';
 import 'package:itp_voice/services/notification_inbox.dart';
 import 'package:itp_voice/helpers/group_chat.dart';
 import 'package:itp_voice/locator.dart';
@@ -688,9 +689,16 @@ class ChatController extends GetxController {
     String? imagePath;
     String text = '';
     if (isImage) {
-      final image = await ImagePicker().pickImage(source: ImageSource.gallery);
-      if (image == null) return;
-      imagePath = image.path;
+      final picked = await ImagePicker().pickMedia();
+      if (picked == null) return;
+      // The server converts a video and shrinks it to what carriers deliver.
+      if (chatMediaKind(picked.path) == ChatMediaKind.video &&
+          await picked.length() > maxVideoUploadBytes) {
+        CustomToast.showToast(
+            'This video is too big to upload. Trim it and try again.', true);
+        return;
+      }
+      imagePath = picked.path;
     } else {
       text = messageController.text.trim();
       if (text.isEmpty) return;
@@ -712,9 +720,11 @@ class ChatController extends GetxController {
         await _onSendSucceeded(message);
       } else {
         final body = repo.lastSendErrorBody;
-        final reason = (group || isTooManyRecipientsError(body))
-            ? sendErrorMessage(body)
-            : '';
+        final reason = isImage && attachmentRefusal(body).isNotEmpty
+            ? attachmentRefusal(body)
+            : (group || isTooManyRecipientsError(body))
+                ? sendErrorMessage(body)
+                : '';
         CustomToast.showToast(
           reason.isNotEmpty
               ? reason
