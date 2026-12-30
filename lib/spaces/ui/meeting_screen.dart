@@ -343,6 +343,7 @@ class _MeetingScreenState extends State<MeetingScreen> {
               library: session.library,
               dots: dots,
               highlightZone: session.seatedZone?.id ?? session.audioZone?.id,
+              recSigns: session.recSigns(),
               onZoneTap: session.isGuest
                   ? null
                   : (z) {

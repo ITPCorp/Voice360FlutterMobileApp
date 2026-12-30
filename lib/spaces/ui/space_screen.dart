@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:itp_voice/spaces/meeting/meeting_manager.dart';
 import 'package:itp_voice/spaces/placement.dart';
+import 'package:itp_voice/spaces/recording.dart';
 import 'package:itp_voice/spaces/rules.dart';
 import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/spaces/spaces_api.dart';
 import 'package:itp_voice/spaces/spaces_presence.dart';
 import 'package:itp_voice/spaces/ui/map_view.dart';
+import 'package:itp_voice/spaces/ui/rec_badge.dart';
 import 'package:itp_voice/widgets/system_insets.dart';
 
 class SpaceScreen extends StatefulWidget {
@@ -27,6 +29,9 @@ class _SpaceScreenState extends State<SpaceScreen> {
   late String _mapId = widget.space.homeMapId;
   bool _showMap = false;
 
+  /// Recording policy from GET /recording (#54174), for REC marks before joining.
+  RecordingPolicy? _rec;
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +44,9 @@ class _SpaceScreenState extends State<SpaceScreen> {
       final r = await SpacesApi.instance.map(widget.space.pk, _mapId);
       final lib = await SpacesApi.instance.library();
       unawaited(SpacesDirectory.instance.loadPresence(widget.space.pk));
+      unawaited(SpacesApi.instance.recordingPolicy(widget.space.pk).then((p) {
+        if (mounted) setState(() => _rec = p);
+      }));
       if (!mounted) return;
       setState(() {
         _map = r.map;
@@ -86,6 +94,7 @@ class _SpaceScreenState extends State<SpaceScreen> {
               ? const Center(child: CircularProgressIndicator())
               : Obx(() {
                   final people = SpacesDirectory.instance.presence[widget.space.pk] ?? const <Presence>[];
+                  final rec = _recSigns(map);
                   final rooms = map.zones.where((z) => z.isRoom).toList()
                     ..sort((a, b) => _order(a).compareTo(_order(b)));
                   final byZone = <String, List<Presence>>{};
@@ -105,6 +114,7 @@ class _SpaceScreenState extends State<SpaceScreen> {
                         library: _lib,
                         dots: _dots(map, byZone),
                         onZoneTap: _open,
+                        recSigns: rec,
                       ),
                     );
                   }
@@ -119,7 +129,7 @@ class _SpaceScreenState extends State<SpaceScreen> {
                             style: TextStyle(color: cs.onSurfaceVariant),
                           ),
                         ),
-                      for (final z in rooms) _RoomTile(zone: z, people: byZone[z.id] ?? const [], onTap: () => _open(z)),
+                      for (final z in rooms) _RoomTile(zone: z, people: byZone[z.id] ?? const [], rec: rec[z.id] ?? RecState.none, onTap: () => _open(z)),
                       if (rooms.isEmpty)
                         const Padding(
                           padding: EdgeInsets.all(32),
@@ -129,6 +139,18 @@ class _SpaceScreenState extends State<SpaceScreen> {
                   );
                 }),
     );
+  }
+
+  /// REC marks for this floor's rooms. A meeting running in this space knows
+  /// the live state from its {t:"rec"} packets; otherwise the policy fetched at load.
+  Map<String, RecState> _recSigns(SpaceMap map) {
+    final zones = [for (final z in map.zones) (id: z.id, type: z.type)];
+    final s = MeetingManager.instance.current.value;
+    if (s != null && s.spacePk == widget.space.pk) {
+      s.recTick.value; // rebuild on every update
+      return signsFor(s.recordingPolicy, s.recordingLive, map.id, zones);
+    }
+    return signsFor(_rec, _rec?.live ?? const [], map.id, zones);
   }
 
   static int _order(Zone z) => switch (z.type) {
@@ -158,8 +180,9 @@ class _SpaceScreenState extends State<SpaceScreen> {
 class _RoomTile extends StatelessWidget {
   final Zone zone;
   final List<Presence> people;
+  final RecState rec;
   final VoidCallback onTap;
-  const _RoomTile({required this.zone, required this.people, required this.onTap});
+  const _RoomTile({required this.zone, required this.people, this.rec = RecState.none, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -178,7 +201,10 @@ class _RoomTile extends StatelessWidget {
       subtitle: Text(people.isEmpty
           ? (zone.locked ? '$kind · locked' : kind)
           : people.map((p) => p.guest ? '${p.name} (guest)' : p.name).join(', ')),
-      trailing: FilledButton.tonal(onPressed: onTap, child: const Text('Join')),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (rec != RecState.none) ...[RecBadge(state: rec), const SizedBox(width: 8)],
+        FilledButton.tonal(onPressed: onTap, child: const Text('Join')),
+      ]),
       onTap: onTap,
     );
   }

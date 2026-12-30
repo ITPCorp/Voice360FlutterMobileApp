@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:itp_voice/spaces/placement.dart';
+import 'package:itp_voice/spaces/recording.dart';
 import 'package:itp_voice/spaces/rules.dart';
 import 'package:itp_voice/spaces/schema.dart';
 
@@ -23,6 +24,9 @@ class SpaceMapView extends StatelessWidget {
   final String? highlightZone;
   final void Function(Zone zone)? onZoneTap;
 
+  /// REC signs (#54174): private zone id -> armed or live (recording.dart signsFor).
+  final Map<String, RecState> recSigns;
+
   const SpaceMapView({
     super.key,
     required this.map,
@@ -30,6 +34,7 @@ class SpaceMapView extends StatelessWidget {
     this.dots = const [],
     this.highlightZone,
     this.onZoneTap,
+    this.recSigns = const {},
   });
 
   @override
@@ -53,7 +58,7 @@ class SpaceMapView extends StatelessWidget {
                   },
             child: CustomPaint(
               size: size,
-              painter: _MapPainter(map, library, dots, highlightZone, scale, dark),
+              painter: _MapPainter(map, library, dots, highlightZone, scale, dark, recSigns),
             ),
           ),
         ),
@@ -69,7 +74,8 @@ class _MapPainter extends CustomPainter {
   final String? highlight;
   final double s;
   final bool dark;
-  _MapPainter(this.map, this.lib, this.dots, this.highlight, this.s, this.dark);
+  final Map<String, RecState> rec;
+  _MapPainter(this.map, this.lib, this.dots, this.highlight, this.s, this.dark, this.rec);
 
   static Color _floorColor(FloorTileRef? f, bool dark) {
     if (f == null) return Colors.transparent;
@@ -194,6 +200,8 @@ class _MapPainter extends CustomPainter {
         ellipsis: '…',
       )..layout(maxWidth: math.max(10, r.width - 4));
       tp.paint(canvas, Offset(r.left + 3, r.top + 2));
+      final sign = rec[z.id];
+      if (sign != null && sign != RecState.none) _recSign(canvas, r, sign == RecState.live);
     }
 
     // People.
@@ -210,9 +218,40 @@ class _MapPainter extends CustomPainter {
     }
   }
 
+  /// Red "REC" tag in the room's top-right corner: filled while live, outlined while armed.
+  void _recSign(Canvas canvas, Rect r, bool live) {
+    const red = Color(0xFFDC2626);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: 'REC',
+        style: TextStyle(color: live ? Colors.white : red, fontSize: math.max(8, math.min(11, s * 0.45)), fontWeight: FontWeight.w800),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final w = tp.width + 6, h = tp.height + 2;
+    if (w > r.width - 2 || h > r.height - 2) return;
+    final tag = RRect.fromRectAndRadius(Rect.fromLTWH(r.right - w - 2, r.top + 2, w, h), const Radius.circular(3));
+    canvas.drawRRect(tag, Paint()..color = live ? red : Colors.white.withValues(alpha: 0.9));
+    canvas.drawRRect(
+        tag,
+        Paint()
+          ..color = red
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+    tp.paint(canvas, Offset(tag.left + 3, tag.top + 1));
+  }
+
   @override
   bool shouldRepaint(_MapPainter old) =>
-      old.map != map || old.dots != dots || old.highlight != highlight || old.s != s || old.dark != dark;
+      old.map != map ||
+      old.dots != dots ||
+      old.highlight != highlight ||
+      old.s != s ||
+      old.dark != dark ||
+      !_sameSigns(old.rec, rec);
+
+  static bool _sameSigns(Map<String, RecState> a, Map<String, RecState> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 }
 
 String initialsOf(String name) {
