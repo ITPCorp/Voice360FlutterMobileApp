@@ -12,6 +12,11 @@
 //  * an accepted shared space ("Shared with you") joins with
 //    POST /spaces/shared/<id>/join.
 // Both are visitor sessions: guest routes for the map, no room switching.
+//
+// Recording (#54174): a space with "Always record" on shows RecNotice above
+// Join. Members ask GET /spaces/<pk>/recording; visitors read the grant they
+// already fetched. Anonymous guests have no policy before they join (the
+// guest link info carries none), so they see the REC badge once inside.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -22,7 +27,17 @@ import 'package:itp_voice/spaces/meeting/meeting_manager.dart';
 import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/spaces/spaces_api.dart';
 import 'package:itp_voice/spaces/spaces_notifications.dart';
+import 'package:itp_voice/spaces/ui/rec_badge.dart';
 import 'package:permission_handler/permission_handler.dart';
+
+/// Should the pre-join screen show [RecNotice]? Visitors pass the grant they
+/// already hold, members the space pk. false when the call fails, the server
+/// is too old for recording (404) or the answer is malformed.
+Future<bool> prejoinRecordsAlways(SpacesApi api, {int? memberSpacePk, JoinGrant? visitorGrant}) async {
+  if (visitorGrant != null) return visitorGrant.recording?.always == true;
+  if (memberSpacePk == null) return false;
+  return (await api.recordingPolicy(memberSpacePk))?.always == true;
+}
 
 class PrejoinScreen extends StatefulWidget {
   const PrejoinScreen({super.key});
@@ -51,6 +66,9 @@ class _PrejoinScreenState extends State<PrejoinScreen> {
   bool _front = true;
   lk.LocalVideoTrack? _preview;
 
+  /// The space records meetings: show RecNotice.
+  bool _records = false;
+
   @override
   void initState() {
     super.initState();
@@ -64,7 +82,14 @@ class _PrejoinScreenState extends State<PrejoinScreen> {
     super.dispose();
   }
 
+  Future<void> _loadRecording() async {
+    final on = await prejoinRecordsAlways(SpacesApi.instance,
+        memberSpacePk: args.visitor ? null : args.space?.pk, visitorGrant: args.visitor ? _pre : null);
+    if (mounted && on != _records) setState(() => _records = on);
+  }
+
   Future<void> _load() async {
+    if (!args.visitor) unawaited(_loadRecording());
     if (args.isGuest) {
       final code = args.guestCode!;
       if (SpacesApi.instance.signedIn) {
@@ -91,6 +116,7 @@ class _PrejoinScreenState extends State<PrejoinScreen> {
     } else if (args.isShared) {
       await _fetchShared();
     }
+    if (args.visitor) unawaited(_loadRecording());
     if (mounted) setState(() => _loading = false);
     if (_error == null) await _startPreview();
   }
@@ -142,6 +168,7 @@ class _PrejoinScreenState extends State<PrejoinScreen> {
           args = PrejoinArgs.member(space, m.map, info.lobbyZone);
           _loading = false;
         });
+        unawaited(_loadRecording());
         await _startPreview();
         return;
       }
@@ -408,6 +435,8 @@ class _PrejoinScreenState extends State<PrejoinScreen> {
                   ),
                   const SizedBox(height: 4),
                 ],
+                if (_records)
+                  const Padding(padding: EdgeInsets.only(bottom: 12), child: RecNotice()),
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),

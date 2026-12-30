@@ -95,3 +95,43 @@ class RecStrip extends StatelessWidget {
     );
   }
 }
+
+/// The pre-join line for a space with "Always record" on.
+const String kRecNoticeText =
+    'This space records meetings. Rooms with a REC sign record when 2 or more people are inside.';
+
+/// Red dot and [kRecNoticeText] on the pre-join screen, before anyone enters a
+/// recording space. Like the badge it has no close control.
+class RecNotice extends StatelessWidget {
+  const RecNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      label: kRecNoticeText,
+      excludeSemantics: true,
+      child: Container(
+        key: const ValueKey('rec-notice'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: kRecRed.withValues(alpha: 0.08),
+          border: Border.all(color: kRecRed.withValues(alpha: 0.45)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 10,
+            height: 10,
+            margin: const EdgeInsets.only(top: 4),
+            decoration: const BoxDecoration(shape: BoxShape.circle, color: kRecRed),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(kRecNoticeText, style: TextStyle(color: kRecRed, fontSize: 14, fontWeight: FontWeight.w600)),
+          ),
+        ]),
+      ),
+    );
+  }
+}
