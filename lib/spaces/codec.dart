@@ -3,8 +3,13 @@
 // other clients, so decode validates every field and drops anything odd.
 import 'dart:convert';
 
+import 'package:itp_voice/spaces/recording.dart';
+
 const String kTopic = 'spaces';
 const int kMaxPacketBytes = 2048;
+
+/// voice-api (no participant) may send more: {t:"rec"} lists every switched-off and live unit of the space.
+const int kServerMaxPacketBytes = 16384;
 const int kSayMax = 280;
 const int kDmMax = 1000;
 
@@ -142,6 +147,20 @@ class MapPacket extends NetPacket {
   Map<String, Object?> toJson() => {'t': t, 'm': m, 'v': v};
 }
 
+/// Server-sent (#54174): the space's recording policy and the units recording
+/// right now. On every settings change, every change of `live`, and every 30 s.
+/// Only voice-api sends it; decode drops it from anyone else.
+class RecPacket extends NetPacket {
+  final RecordingPolicy s;
+  final List<RecUnitKey> live;
+  const RecPacket(this.s, this.live);
+  @override
+  String get t => 'rec';
+  @override
+  Map<String, Object?> toJson() =>
+      {'t': t, 's': {'always': s.always, 'openFloor': s.openFloor, 'off': s.off}, 'live': live};
+}
+
 String _cut(String s, int max) => s.length <= max ? s : s.substring(0, max);
 
 List<int> encode(NetPacket p) => utf8.encode(jsonEncode(p.toJson()));
@@ -150,8 +169,10 @@ bool _isNum(Object? v) => v is num && v.isFinite;
 bool _isStr(Object? v, [int max = 128]) => v is String && v.length <= max;
 bool _isCoord(Object? v) => _isNum(v) && (v as num) > -1 && v < 10000;
 
-NetPacket? decode(List<int> bytes) {
-  if (bytes.length > kMaxPacketBytes) return null;
+/// [server] = the packet came from voice-api (no participant): it may be
+/// larger and may carry the server-only kinds (`rec`).
+NetPacket? decode(List<int> bytes, {bool server = false}) {
+  if (bytes.length > (server ? kServerMaxPacketBytes : kMaxPacketBytes)) return null;
   Map<String, dynamic> o;
   try {
     final v = jsonDecode(utf8.decode(bytes));
@@ -197,6 +218,12 @@ NetPacket? decode(List<int> bytes) {
       return text is String && text.trim().isNotEmpty ? DmPacket(_cut(text, kDmMax)) : null;
     case 'map':
       return _isStr(o['m'], 64) && _isNum(o['v']) && (o['v'] as num) >= 0 ? MapPacket(o['m'] as String, o['v'] as num) : null;
+    case 'rec':
+      if (!server) return null;
+      // policy without its own live list (the packet carries live next to it)
+      final pol = checkPolicy(o['s']), live = checkUnits(o['live']);
+      if (pol == null || live == null) return null;
+      return RecPacket(RecordingPolicy(always: pol.always, openFloor: pol.openFloor, off: pol.off), live);
     default:
       return null;
   }

@@ -2,6 +2,9 @@
 // src/spaces/schema.ts (owned by the parent chat). Only the parts the phone
 // needs: the map (zones, floor, objects for the read-only map), REST shapes,
 // participant attributes. Parsing is lenient so a newer map still loads.
+import 'package:itp_voice/spaces/recording.dart';
+
+export 'package:itp_voice/spaces/recording.dart' show RecordingPolicy, RecUnitKey;
 
 const int kTileSize = 32;
 
@@ -289,6 +292,11 @@ class JoinGrant {
   final String? company;
   final String? hostCompany;
 
+  /// settings.recording (#54174): the space's recording policy plus the units
+  /// recording right now. null = this voice-api has no recording (older build)
+  /// or sent something malformed: no badge, no signs.
+  final RecordingPolicy? recording;
+
   const JoinGrant({
     required this.livekitUrl,
     required this.token,
@@ -305,6 +313,7 @@ class JoinGrant {
     this.external = false,
     this.company,
     this.hostCompany,
+    this.recording,
   });
 
   /// "Name" out of "Name · Company" (voice-api names externals that way).
@@ -333,6 +342,7 @@ class JoinGrant {
       external: me['external'] == true || _s(j['identity']).startsWith('ext:') || _sn(me['company']) != null,
       company: _sn(me['company']),
       hostCompany: _sn(_m(j['host'])['company']),
+      recording: checkPolicy(_m(j['settings'])['recording']),
     );
   }
 }

@@ -10,7 +10,9 @@
 //  * tells the SFU who may subscribe to it while it sits in a private room or
 //    phone booth (setTrackSubscriptionPermissions, rules.dart subscriptionPolicy);
 //  * sends and receives the same NetPackets (emote, say, dm, knock, door,
-//    invite, bell), and accepts `map` only from the server.
+//    invite, bell), and accepts `map` and `rec` only from the server;
+//  * works out the REC badge (recording.dart) from the JoinGrant's recording
+//    policy, every {t:"rec"} packet and the zone it sits in (#54174).
 //
 // The OS-level call (CallKit / Telecom) lives in meeting_call.dart; this class
 // only reports what the OS asked for (hold, mute, leave).
@@ -25,6 +27,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:itp_voice/spaces/codec.dart';
 import 'package:itp_voice/spaces/landing.dart';
 import 'package:itp_voice/spaces/placement.dart';
+import 'package:itp_voice/spaces/recording.dart';
 import 'package:itp_voice/spaces/rules.dart';
 import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/spaces/spaces_api.dart';
@@ -152,7 +155,9 @@ class MeetingSession {
     this.guestToken,
     this.knownNames = const {},
   })  : _map = map,
-        _zones = ZoneIndex(map);
+        _zones = ZoneIndex(map),
+        _recPolicy = grant.recording,
+        _recLive = {...?grant.recording?.live};
 
   final JoinGrant grant;
   final int spacePk;
@@ -193,6 +198,13 @@ class MeetingSession {
   final roomName = ''.obs;
   final roomLocked = false.obs;
   final error = RxnString();
+
+  /// The REC badge for where I sit (#54174). Consent UI: the app shows it
+  /// whenever this is not none, with no way to hide it (rec_badge.dart).
+  final recBadge = RecState.none.obs;
+
+  /// Bumped on every recording update, for screens that draw REC signs.
+  final recTick = 0.obs;
   final events = StreamController<MeetingEvent>.broadcast();
 
   /// The server ended this session while we were in it (joined on another device,
@@ -423,11 +435,41 @@ class MeetingSession {
     final named = _room0 ?? _audioZone ?? _zones.first(_x, _y, ZoneType.lobby);
     roomName.value = named?.name ?? _map.name;
     _refreshLock();
+    _refreshRec();
     if (publish) {
       _publishAttrs();
       _sendState();
     }
   }
+
+  // ---------------------------------------------------------------- recording (#54174)
+
+  RecordingPolicy? _recPolicy;
+  Set<RecUnitKey> _recLive;
+
+  RecordingPolicy? get recordingPolicy => _recPolicy;
+  Set<RecUnitKey> get recordingLive => Set.unmodifiable(_recLive);
+
+  /// The unit I am in ("<map>:<zone>", "<map>:" = open floor, null = a phone booth).
+  RecUnitKey? get recUnit => unitOf(_map.id, _audioZone?.id, _audioZone?.type);
+
+  /// Policy from voice-api: the JoinGrant on join, then every {t:"rec"} packet.
+  /// [live] replaces the units recording right now; absent keeps the policy's.
+  void setRecording(RecordingPolicy? policy, [List<RecUnitKey>? live]) {
+    _recPolicy = policy == null ? null : RecordingPolicy(always: policy.always, openFloor: policy.openFloor, off: [...policy.off]);
+    _recLive = policy == null ? <RecUnitKey>{} : {...?(live ?? policy.live)};
+    recTick.value++;
+    _refreshRec();
+  }
+
+  void _refreshRec() {
+    final z = _audioZone;
+    recBadge.value = badgeState(_recPolicy, _recLive, _map.id, z?.id, z?.type);
+  }
+
+  /// REC signs for this map's private rooms (zone id -> armed or live), for the map view.
+  Map<String, RecState> recSigns() =>
+      signsFor(_recPolicy, _recLive, _map.id, [for (final z in _map.zones) (id: z.id, type: z.type)]);
 
   void _refreshLock() {
     final z = _audioZone;
@@ -673,15 +715,15 @@ class MeetingSession {
 
   void _onData(lk.DataReceivedEvent e) {
     if (e.topic != kTopic) return;
-    final pkt = decode(e.data);
-    if (pkt == null) return;
     final from = e.participant?.identity;
-    // Only voice-api (the server, no participant) may announce a map.
+    final pkt = decode(e.data, server: from == null);
+    if (pkt == null) return;
+    // Only voice-api (the server, no participant) may announce a map or the recording state.
     if (from == null) {
-      if (pkt is MapPacket) unawaited(_reloadMap(pkt.m));
+      onServerPacket(pkt);
       return;
     }
-    if (pkt is MapPacket) return;
+    if (pkt is MapPacket || pkt is RecPacket) return;
     final p = peers[from];
     switch (pkt) {
       case MovePacket(:final m, :final x, :final y):
@@ -725,6 +767,20 @@ class MeetingSession {
       case FollowPacket():
         break;
       case MapPacket():
+      case RecPacket():
+        break;
+    }
+  }
+
+  /// A packet from voice-api itself (no participant). Public for tests.
+  @visibleForTesting
+  void onServerPacket(NetPacket pkt) {
+    switch (pkt) {
+      case MapPacket(:final m):
+        unawaited(_reloadMap(m));
+      case RecPacket(:final s, :final live):
+        setRecording(s, live);
+      default:
         break;
     }
   }

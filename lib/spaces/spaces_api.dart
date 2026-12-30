@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:itp_voice/helpers/config.dart';
 import 'package:itp_voice/repo/shares_preference_repo.dart';
 import 'package:itp_voice/spaces/placement.dart';
+import 'package:itp_voice/spaces/recording.dart';
 import 'package:itp_voice/spaces/schema.dart';
 import 'package:itp_voice/storage_keys.dart';
 
@@ -106,6 +107,17 @@ class SpacesApi {
     final r = await _send('GET', _member('/$pk/presence'), bearer: _jwt);
     if (r is! List) return const [];
     return r.whereType<Map>().map((e) => Presence.fromJson(e.cast<String, dynamic>())).toList();
+  }
+
+  /// GET /spaces/<pk>/recording (#54174): the space's recording policy, for REC
+  /// marks on the room list before joining. null when this voice-api has no
+  /// recording, the call fails or the answer is malformed: no marks, never an error.
+  Future<RecordingPolicy?> recordingPolicy(int pk) async {
+    try {
+      return checkPolicy(await _send('GET', _member('/$pk/recording'), bearer: _jwt));
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<JoinGrant> join(int pk) async {
