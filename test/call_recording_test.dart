@@ -16,6 +16,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sip_ua/sip_ua.dart';
 // Call.session's type is not exported.
 // ignore: implementation_imports
+import 'package:sip_ua/src/event_manager/event_manager.dart' show EventType;
+// ignore: implementation_imports
 import 'package:sip_ua/src/rtc_session.dart' show RTCSession;
 
 class _Api implements RecordingApi {
@@ -67,6 +69,10 @@ class _Session extends Fake implements RTCSession {
   _Session(this.request);
   @override
   final dynamic request;
+
+  /// The ringback tone listens for the far end's audio on outgoing calls.
+  @override
+  void on<T extends EventType>(T eventType, void Function(T event) listener) {}
 }
 
 class _SipCall extends Fake implements Call {

@@ -151,7 +151,12 @@ object AppWake {
                         result.success(ctx != null && AudioRoutes.select(ctx, call.argument<String>("uuid"),
                             call.argument<String>("route") ?: "earpiece", call.argument<String>("device")))
                     }
+                    "ringback" -> {
+                        Ringback.set(call.argument<Boolean>("on") == true)
+                        result.success(null)
+                    }
                     "callEnded" -> {
+                        Ringback.stop()
                         appContext?.let { CallOngoingService.stop(it); AudioRoutes.callEnded(it) }
                         result.success(null)
                     }
