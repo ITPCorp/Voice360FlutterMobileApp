@@ -8,6 +8,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:get/get.dart';
 import 'package:itp_voice/routes.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
+import 'package:itp_voice/services/call_recording.dart';
 import 'package:itp_voice/services/sip_settings.dart';
 import 'package:sip_ua/sip_ua.dart';
 
@@ -133,7 +134,10 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
       default:
         if (current?.id != c.id) return;
         state.value = s.state;
-        if ((s.state == CallStateEnum.ACCEPTED || s.state == CallStateEnum.CONFIRMED) &&
+        final answered =
+            s.state == CallStateEnum.ACCEPTED || s.state == CallStateEnum.CONFIRMED;
+        if (answered) CallRecordingService.instance.answered(_sipCallId(c));
+        if (answered &&
             connectedAt == null &&
             CallWakeService.instance.androidWakeFor(c.id) == null) {
           _startConnectedCall(DateTime.now());
@@ -142,10 +146,21 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
     }
   }
 
+  /// The SIP Call-ID (not [Call.id], which appends our tag): how the server
+  /// knows this call.
+  static String? _sipCallId(Call c) {
+    try {
+      return c.session.request.call_id?.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool _ended(Call c) => c.state == CallStateEnum.ENDED || c.state == CallStateEnum.FAILED;
 
   void _start(Call c) {
     _ending = false;
+    CallRecordingService.instance.ended();
     if (Platform.isIOS) {
       unawaited(_channel.invokeMethod<void>('audioCallStarted'));
     }
@@ -170,6 +185,7 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
   void _clear() {
     _log('call ${call.value?.id} ended');
     call.value = null;
+    CallRecordingService.instance.ended();
     _syncProximity();
     state.value = CallStateEnum.NONE;
     connectedAt = null;
@@ -458,6 +474,10 @@ class ActiveCallService with WidgetsBindingObserver implements SipUaHelperListen
   void didChangeAppLifecycleState(AppLifecycleState s) {
     // iOS: the green call pill, the status bar and CallKit's app button all
     // just bring the app forward; show the call when that happens.
+    // The recording state may have moved while the app was away.
+    if (s == AppLifecycleState.resumed && hasCall) {
+      CallRecordingService.instance.resync();
+    }
     if (s == AppLifecycleState.resumed && Platform.isIOS && hasCall) {
       unawaited(refreshRoute());
       Future.delayed(const Duration(milliseconds: 300), openCallScreen);

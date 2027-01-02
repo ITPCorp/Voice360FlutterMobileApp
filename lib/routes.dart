@@ -171,6 +171,10 @@ class Endpoints {
     return Config.BASE_URL_ITP_VOICE + "${api_id}/my-extension";
   }
 
+  /// On-demand call recording (#54275).
+  static String callRecording(String apiId) =>
+      '${Config.BASE_URL_ITP_VOICE}$apiId/my-extension/recording';
+
   /// All numbers assigned to the extension. Used to populate the outbound
   /// caller ID dropdown — mirrors voice360-fe's `viewNumbers` (admin)
   /// dropped down to the user scope.

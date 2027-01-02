@@ -609,26 +609,18 @@ class SettingsScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Obx(() => _SettingRow(
-                iconBg: const Color(0xFFFFE4E6),
-                iconColor: const Color(0xFFE11D48),
-                icon: Icons.fiber_manual_record_rounded,
-                title: 'Record internal calls',
-                description:
-                    'Save audio recordings of calls between extensions on your account.',
+          Obx(() => RecordingChoice(
+                title: 'Internal calls',
+                description: 'Calls between users on your account.',
                 value: con.callRecordingInternal.value,
-                onChanged: con.toggleCallRecordingInternal,
+                onChanged: con.setCallRecordingInternal,
               )),
-          const SizedBox(height: V360Spacing.s3),
-          Obx(() => _SettingRow(
-                iconBg: const Color(0xFFDBEAFE),
-                iconColor: const Color(0xFF2563EB),
-                icon: Icons.fiber_manual_record_outlined,
-                title: 'Record external calls',
-                description:
-                    'Save audio recordings of calls to and from numbers outside your account.',
+          const Divider(height: V360Spacing.s6),
+          Obx(() => RecordingChoice(
+                title: 'External calls',
+                description: 'Calls to and from numbers outside your account.',
                 value: con.callRecordingExternal.value,
-                onChanged: con.toggleCallRecordingExternal,
+                onChanged: con.setCallRecordingExternal,
               )),
         ],
       ),
@@ -674,6 +666,85 @@ class SettingsScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The three stored recording values. A value that is none of them selects
+/// nothing, and nothing is sent until the user picks one.
+class RecordingChoice extends StatelessWidget {
+  const RecordingChoice({
+    super.key,
+    required this.title,
+    required this.description,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final String description;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  static const choices = [
+    ('enabled', 'Always', null),
+    (
+      'optional',
+      'On demand (Record button)',
+      'Not recorded unless the user presses Record during the call'
+    ),
+    ('disabled', 'Never', null),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 13, height: 1.35, color: cs.onSurfaceVariant);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title,
+            style: TextStyle(
+                fontSize: 15, fontWeight: FontWeight.w600, color: cs.onSurface)),
+        const SizedBox(height: 2),
+        Text(description, style: muted),
+        const SizedBox(height: V360Spacing.s2),
+        for (final (stored, label, help) in choices)
+          Semantics(
+            inMutuallyExclusiveGroup: true,
+            checked: value == stored,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(V360Radius.lg),
+              onTap: () => onChanged(stored),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: V360Spacing.s3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      value == stored
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 22,
+                      color: value == stored ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: V360Spacing.s3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(label,
+                              style: TextStyle(fontSize: 15, color: cs.onSurface)),
+                          if (help != null) Text(help, style: muted),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

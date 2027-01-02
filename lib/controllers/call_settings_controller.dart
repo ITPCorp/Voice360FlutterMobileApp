@@ -71,12 +71,12 @@ class CallSettingsController extends GetxController {
   final RxString accountDefaultCallerIdNumber = ''.obs;
   final RxString accountDefaultCallerIdName = ''.obs;
 
-  // ── Call recording (server-backed: "enabled" string flags) ───────────────
-  /// Stored on the server as `call_recording_internal` / `call_recording_external`
-  /// with the value `"enabled"` or `"disabled"`. The web's MySettings checks
-  /// `=== "enabled"`. We mirror that — toggling PATCHes the string form.
-  final RxBool callRecordingInternal = false.obs;
-  final RxBool callRecordingExternal = false.obs;
+  // ── Call recording (server-backed) ───────────────────────────────────────
+  /// `call_recording_internal` / `call_recording_external` as stored:
+  /// "enabled" (always), "optional" (on demand, the Record button, #54275) or
+  /// "disabled" (never). Only a choice the user makes is ever sent.
+  final RxString callRecordingInternal = ''.obs;
+  final RxString callRecordingExternal = ''.obs;
 
   String? _apiId;
 
@@ -137,13 +137,11 @@ class CallSettingsController extends GetxController {
         callerIdNameController.text =
             userName.isNotEmpty ? userName : acctName;
 
-        // Call recording flags are server-side per-user (the web's
-        // MySettings reads them from /my-extension too). Stored as the
-        // string "enabled" / "disabled" rather than a boolean.
+        // Call recording is per user, the same fields the web reads.
         callRecordingInternal.value =
-            result['call_recording_internal'] == 'enabled';
+            (result['call_recording_internal'] ?? '').toString();
         callRecordingExternal.value =
-            result['call_recording_external'] == 'enabled';
+            (result['call_recording_external'] ?? '').toString();
       }
     } catch (e) {
       // ignore: avoid_print
@@ -185,8 +183,8 @@ class CallSettingsController extends GetxController {
   /// PATCH only the field(s) the user just changed. Matches
   /// editSwitchsCallForwardingService.js semantics: turning the master switch
   /// off clears everything; otherwise just the single field is patched.
-  Future<void> _patch(Map<String, dynamic> data) async {
-    if (_apiId == null || _apiId!.isEmpty) return;
+  Future<bool> _patch(Map<String, dynamic> data) async {
+    if (_apiId == null || _apiId!.isEmpty) return false;
     isSaving.value = true;
     try {
       final url = Endpoints.GET_USER_DATA(_apiId);
@@ -195,13 +193,16 @@ class CallSettingsController extends GetxController {
         json.encode(data),
         protected: true,
       );
-      if (res == null) {
+      if (res == null || (res is Map && res['errors'] == true)) {
         CustomToast.showToast('Could not save settings', true);
+        return false;
       }
+      return true;
     } catch (e) {
       // ignore: avoid_print
       print('Call settings PATCH failed: $e');
       CustomToast.showToast('Could not save settings', true);
+      return false;
     } finally {
       isSaving.value = false;
     }
@@ -280,13 +281,16 @@ class CallSettingsController extends GetxController {
   }
 
   // ── Call recording handlers (server-backed) ─────────────────────────────
-  Future<void> toggleCallRecordingInternal(bool v) async {
-    callRecordingInternal.value = v;
-    await _patch({'call_recording_internal': v ? 'enabled' : 'disabled'});
-  }
+  Future<void> setCallRecordingInternal(String v) =>
+      _setRecording(callRecordingInternal, 'call_recording_internal', v);
 
-  Future<void> toggleCallRecordingExternal(bool v) async {
-    callRecordingExternal.value = v;
-    await _patch({'call_recording_external': v ? 'enabled' : 'disabled'});
+  Future<void> setCallRecordingExternal(String v) =>
+      _setRecording(callRecordingExternal, 'call_recording_external', v);
+
+  Future<void> _setRecording(RxString field, String key, String v) async {
+    if (v == field.value) return;
+    final previous = field.value;
+    field.value = v;
+    if (!await _patch({key: v}) && field.value == v) field.value = previous;
   }
 }

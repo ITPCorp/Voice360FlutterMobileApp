@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:itp_voice/controllers/call_screen_controller.dart';
 import 'package:itp_voice/design/v360.dart';
 import 'package:itp_voice/services/app_wake/call_wake_service.dart';
+import 'package:itp_voice/services/call_recording.dart';
 import 'package:itp_voice/widgets/audio_route_sheet.dart';
 import 'package:sip_ua/sip_ua.dart';
 
@@ -43,6 +44,7 @@ class CallScreen extends StatelessWidget {
     final peer = _peerName();
     final incoming = con.isIncomingCall?.value == true &&
         con.isIncomingCallAccepted?.value == false;
+    final recording = CallRecordingService.instance.view.value;
 
     return Column(
       children: [
@@ -123,6 +125,20 @@ class CallScreen extends StatelessWidget {
               fontSize: 16,
               fontWeight: FontWeight.w500,
               letterSpacing: 1,
+            ),
+          ),
+        if (recording.label != null) _RecordingChip(label: recording.label!),
+        if (recording.error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                V360Spacing.s6, V360Spacing.s3, V360Spacing.s6, 0),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                recording.error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 14),
+              ),
             ),
           ),
 
@@ -218,6 +234,21 @@ class CallScreen extends StatelessWidget {
     );
   }
 
+  Widget _recordButton() {
+    final service = CallRecordingService.instance;
+    final r = service.view.value;
+    if (!r.showButton) return const SizedBox.shrink();
+    return _ToggleButton(
+      icon: r.running ? Icons.stop_rounded : Icons.fiber_manual_record_rounded,
+      label: r.running ? 'Stop' : 'Record',
+      active: r.running,
+      // Nothing reaches a held call, so there is nothing new to record;
+      // stopping stays possible.
+      disabled: r.busy || (!r.running && con.hold.value),
+      onTap: r.running ? service.stop : service.start,
+    );
+  }
+
   Widget _activeControls() {
     return Column(
       children: [
@@ -262,14 +293,9 @@ class CallScreen extends StatelessWidget {
               active: con.hold.value,
               onTap: con.handleHold,
             )),
-            Expanded(
-                child: _ToggleButton(
-              icon: Icons.fiber_manual_record_rounded,
-              label: 'Record',
-              active: false,
-              onTap: () {},
-              disabled: true,
-            )),
+            // Empty when the server does not offer recording, so the other
+            // buttons do not move when the answer arrives.
+            Expanded(child: _recordButton()),
             Expanded(
                 child: _ToggleButton(
               icon: Icons.add_rounded,
@@ -289,6 +315,34 @@ class CallScreen extends StatelessWidget {
           onTap: () => con.handleHangup(goBack: true),
         ),
       ],
+    );
+  }
+}
+
+class _RecordingChip extends StatelessWidget {
+  const _RecordingChip({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: V360Spacing.s3),
+      child: Semantics(
+        liveRegion: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.fiber_manual_record_rounded,
+                color: V360Colors.danger500, size: 14),
+            const SizedBox(width: 6),
+            Text(label,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
     );
   }
 }
